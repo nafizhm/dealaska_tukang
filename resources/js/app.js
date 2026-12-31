@@ -1,4 +1,5 @@
-import { initializeNumericInputs, setNumericValue } from './numeric-inputs';
+import { initializeNumericInputs, numericValue, setNumericValue } from './numeric-inputs';
+import { initializeReceipt } from './receipt';
 import {
     createIcons, ArrowUpRight, CalendarDays, ChartColumn, Check, ChevronRight, CircleCheck, CircleHelp,
     ClipboardList, Eye, EyeOff, Fingerprint, HardHat, House, Layers, LayoutDashboard, LockKeyhole, LogOut,
@@ -15,6 +16,21 @@ const icons = {
 const refreshIcons = () => createIcons({ icons });
 refreshIcons();
 initializeNumericInputs();
+initializeReceipt();
+
+const progressPercentage = document.getElementById('progress-percentage');
+const progressValue = document.getElementById('progress-value');
+if (progressPercentage && progressValue) {
+    const projectValue = Number(progressValue.dataset.projectValue);
+    const paidValue = Number(progressValue.dataset.paidCents) / 100;
+    const rupiah = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 });
+    const updateProgressValue = () => {
+        const percentage = numericValue(progressPercentage);
+        progressValue.querySelector('strong').textContent = percentage === '' ? '—' : `Rp ${rupiah.format(Math.max(0, projectValue * Number(percentage) / 100 - paidValue))}`;
+    };
+    progressPercentage.addEventListener('input', updateProgressValue);
+    updateProgressValue();
+}
 
 for (const [dialogId, buttonId] of [
     ['kasbon-request-modal', 'open-kasbon-request'],
@@ -81,8 +97,8 @@ async function showLogoutConfirmation(form) {
             reverseButtons: true,
             focusCancel: true,
             customClass: { popup: 'logout-dialog', confirmButton: 'logout-confirm', cancelButton: 'logout-cancel' },
-            confirmButtonColor: '#142e35',
-            cancelButtonColor: '#7a8587',
+            confirmButtonColor: '#176457',
+            cancelButtonColor: '#24558a',
         });
         if (result.isConfirmed) {
             setLoading(form.querySelector('[type=submit]'), true, 'Memproses...');
@@ -185,6 +201,15 @@ async function initializeUsers() {
     let editingId = null;
     let saving = false;
     let loadingUser = false;
+    const dailyWageField = isTukang ? document.getElementById('daily-wage-field') : null;
+    const dailyWageInput = isTukang ? form.elements.gaji_per_hari : null;
+    const updateDailyWageVisibility = () => {
+        if (!dailyWageField) return;
+        const visible = form.elements.jenis.value === 'harian';
+        dailyWageField.hidden = !visible;
+        dailyWageInput.required = visible;
+        if (!visible) dailyWageInput.value = '0';
+    };
 
     const escapeHtml = value => {
         const element = document.createElement('span');
@@ -221,7 +246,7 @@ async function initializeUsers() {
         searchDelay: 350,
         pageLength: 10,
         lengthMenu: [10, 25, 50, 100],
-        order: [[isPekerjaan ? 1 : (isTukang ? 5 : 4), isPekerjaan ? 'asc' : 'desc']],
+        order: [[isPekerjaan ? 1 : (isTukang ? 6 : 4), isPekerjaan ? 'asc' : 'desc']],
         ajax: async (data, callback) => {
             const params = new URLSearchParams();
             const append = (key, value) => {
@@ -242,9 +267,10 @@ async function initializeUsers() {
             { data: 'number', orderable: false, searchable: false, className: 'col-number', width: '32px' },
             { data: 'name', render: DataTable.render.text() },
             { data: 'jenis', render: (data, type) => {
-                const label = data === 'unit' ? 'Unit' : 'Non Unit';
+                const label = data === 'unit' ? 'Unit rumah' : 'Non unit (Fasum)';
                 return type === 'display' ? `<span class="role-badge job-type-${data === 'unit' ? 'unit' : 'non-unit'}">${label}</span>` : label;
             } },
+            { data: 'satuan', defaultContent: '—', render: DataTable.render.text() },
             { data: 'nilai_borongan', className: 'currency-cell', render: (data, type) => type === 'display' ? new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(Number(data)) : data },
             { data: 'keterangan', defaultContent: '', className: 'address-cell', render: DataTable.render.text() },
             { data: null, orderable: false, searchable: false, className: 'col-actions', render: () => '<div class="row-actions"><button type="button" class="row-action" data-action="edit" aria-label="Edit jenis pekerjaan"><i data-lucide="pencil"></i></button><button type="button" class="row-action delete" data-action="delete" aria-label="Hapus jenis pekerjaan"><i data-lucide="trash-2"></i></button></div>' },
@@ -252,6 +278,7 @@ async function initializeUsers() {
             { data: 'number', orderable: false, searchable: false, className: 'col-number', width: '32px' },
             { data: 'name', render: DataTable.render.text() },
             { data: 'phone', defaultContent: '', render: DataTable.render.text() },
+            { data: 'no_rek_dana', defaultContent: '', render: DataTable.render.text() },
             { data: 'address', defaultContent: '', className: 'address-cell', render: DataTable.render.text() },
             { data: 'jenis', render: (data, type) => {
                 const isBorongan = data === 'borongan';
@@ -269,7 +296,7 @@ async function initializeUsers() {
             { data: null, orderable: false, searchable: false, className: 'col-actions', render: (_data, type, row) => type === 'display' ? `<div class="row-actions"><button type="button" class="row-action" data-action="edit" aria-label="Edit pengguna" title="Edit pengguna"><i data-lucide="pencil" aria-hidden="true"></i></button>${row.is_self ? '' : '<button type="button" class="row-action delete" data-action="delete" aria-label="Hapus pengguna" title="Hapus pengguna"><i data-lucide="trash-2" aria-hidden="true"></i></button>'}</div>` : '' },
         ],
         language: {
-            search: 'Cari', searchPlaceholder: isPekerjaan ? 'Cari nama pekerjaan...' : (isTukang ? 'Cari nama, no telp, alamat...' : 'Cari nama atau email...'),
+            search: 'Cari', searchPlaceholder: isPekerjaan ? 'Cari nama pekerjaan...' : (isTukang ? 'Cari nama, no telp, no rek / Dana...' : 'Cari nama atau email...'),
             lengthMenu: `_MENU_ ${entityLabel} per halaman`,
             info: `Menampilkan _START_ - _END_ dari _TOTAL_ ${entityLabel}`, infoEmpty: `Belum ada ${entityLabel}`,
             infoFiltered: `(disaring dari _MAX_ ${entityLabel})`, emptyTable: `Belum ada ${entityLabel}.`,
@@ -296,12 +323,14 @@ async function initializeUsers() {
         form.elements.name.value = user?.name ?? '';
         if (isPekerjaan) {
             form.elements.jenis.value = user?.jenis ?? 'non_unit';
+            form.elements.satuan.value = user ? (user.satuan ?? '') : 'Unit';
             setNumericValue(form.elements.nilai_borongan, user?.nilai_borongan ?? '0');
             form.elements.keterangan.value = user?.keterangan ?? '';
         } else if (isTukang) {
-            for (const field of ['phone', 'address', 'status']) form.elements[field].value = user?.[field] ?? (field === 'status' ? 'aktif' : '');
+            for (const field of ['phone', 'no_rek_dana', 'address', 'status']) form.elements[field].value = user?.[field] ?? (field === 'status' ? 'aktif' : '');
             form.elements.jenis.value = user?.jenis ?? 'harian';
             setNumericValue(form.elements.gaji_per_hari, user?.gaji_per_hari ?? '0');
+            updateDailyWageVisibility();
         } else {
         form.elements.email.value = user?.email ?? '';
         form.elements.username.value = user?.username ?? '';
@@ -336,6 +365,7 @@ async function initializeUsers() {
     });
     document.querySelectorAll('[data-close-modal]').forEach(button => button.addEventListener('click', closeModal));
     document.getElementById('add-user').addEventListener('click', () => showForm());
+    if (isTukang) form.elements.jenis.addEventListener('change', updateDailyWageVisibility);
 
     tableElement.addEventListener('click', async event => {
         const button = event.target.closest('[data-action]');
@@ -345,13 +375,13 @@ async function initializeUsers() {
             loadingUser = true;
             button.disabled = true;
             try { showForm(await request(`${baseUrl}/${user.id}`), user.is_self); }
-            catch (error) { await Swal.fire({ icon: 'error', title: 'Gagal membuka data', text: error.message || 'Periksa koneksi Anda, lalu coba lagi.', confirmButtonColor: '#142e35' }); }
+            catch (error) { await Swal.fire({ icon: 'error', title: 'Gagal membuka data', text: error.message || 'Periksa koneksi Anda, lalu coba lagi.', confirmButtonColor: '#176457' }); }
             finally { loadingUser = false; button.disabled = false; }
         } else {
             const result = await Swal.fire({
                 icon: 'warning', title: `Hapus ${entityLabel}?`, text: `Data ${user.name} akan dihapus. Tindakan ini tidak dapat dibatalkan.`,
                 showCancelButton: true, confirmButtonText: `Ya, hapus ${entityLabel}`, cancelButtonText: 'Batal',
-                confirmButtonColor: '#a94f40', cancelButtonColor: '#87978a', reverseButtons: true, focusCancel: true,
+                confirmButtonColor: '#a12e40', cancelButtonColor: '#24558a', reverseButtons: true, focusCancel: true,
                 showLoaderOnConfirm: true, allowOutsideClick: () => !Swal.isLoading(), allowEscapeKey: () => !Swal.isLoading(),
                 preConfirm: async () => {
                     try { return await request(`${baseUrl}/${user.id}`, { method: 'DELETE' }); }
@@ -410,7 +440,7 @@ async function initializeUsers() {
 if (document.getElementById('property-table')) import('./property-tables').then(module => module.initializePropertyTable());
 
 if (document.getElementById('proyek-page')) import('./projects').then(module => module.initializeProjects());
-if (document.getElementById('dashboard-projects')) import('./dashboard').then(module => module.initializeDashboard());
+if (document.querySelector('[data-dashboard-detail]')) import('./dashboard').then(module => module.initializeDashboard());
 if (document.getElementById('tukang-payroll')) import('./payroll').then(module => module.initializePayroll());
 
 const progressPhotos = document.getElementById('progress-photos');

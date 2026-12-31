@@ -18,6 +18,89 @@ async function assertFitsScreen(page) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
+test('receipt modal previews downloads prints and prepares WhatsApp sharing', async ({ page }, testInfo) => {
+    await login(page);
+    const headers = { 'X-CSRF-TOKEN': await page.locator('meta[name="csrf-token"]').getAttribute('content'), Accept: 'application/json' };
+    const name = 'Kwitansi Browser ' + Date.now();
+    let jobId, workerId, projectId, paymentId;
+    try {
+        let response = await page.request.post('/jenis-pekerjaan', { headers, data: { name, jenis: 'non_unit', nilai_borongan: 200000 } });
+        expect(response.status()).toBe(201);
+        jobId = (await (await page.request.get('/jenis-pekerjaan/data?search[value]=' + encodeURIComponent(name))).json()).data[0].id;
+        response = await page.request.post('/tukang', { headers, data: { name, jenis: 'borongan', phone: '0812-3456 7890' } });
+        expect(response.status()).toBe(201);
+        workerId = (await (await page.request.get('/tukang/data?search[value]=' + encodeURIComponent(name))).json()).data[0].id;
+        response = await page.request.post('/proyek', { headers, data: { tgl_mulai: '2026-12-21', jenis_pekerjaan_id: jobId, tukang_id: workerId, nilai_proyek: 200000 } });
+        expect(response.status()).toBe(201);
+        projectId = (await response.json()).id;
+        response = await page.request.post('/pembayaran-proyek', { headers, data: { proyek_id: projectId, tanggal: '2026-12-26', jenis: 'pembayaran', jumlah: 75000, keterangan: 'Kwitansi browser pilihan' } });
+        expect(response.status()).toBe(201);
+        paymentId = (await response.json()).id;
+        await page.goto(`/proyek/${projectId}/detail?week=2027-01-02`);
+        await page.locator(`[data-payment-id="${paymentId}"] [data-receipt-preview]`).click();
+        const modal = page.locator('#receipt-modal');
+        await expect(modal).toBeVisible();
+        await expect(page.frameLocator('#receipt-frame').locator('.receipt-sheet')).toContainText('Rp 75.000,00');
+        await expect(page.locator('#receipt-print')).toBeEnabled();
+        await expect(page.locator('#receipt-share')).toBeEnabled();
+        await assertFitsScreen(page);
+        await page.screenshot({ path: testInfo.outputPath('receipt-modal.png'), fullPage: true });
+
+        const downloadPromise = page.waitForEvent('download');
+        await page.locator('#receipt-pdf').click();
+        expect((await downloadPromise).suggestedFilename()).toBe(`kwitansi-${paymentId}.pdf`);
+        await page.evaluate(() => {
+            document.getElementById('receipt-frame').contentWindow.print = () => { window.receiptPrintCalled = true; };
+            window.open = url => { window.receiptWhatsAppUrl = url; return null; };
+        });
+        await page.route(`**/proyek/${projectId}/pembayaran/${paymentId}/cetak`, route => route.fulfill({ status: 204 }));
+        const printRequest = page.waitForRequest(request => request.url().endsWith(`/proyek/${projectId}/pembayaran/${paymentId}/cetak`) && request.method() === 'POST');
+        await expect(page.locator('#receipt-print')).toHaveText('Print');
+        await page.locator('#receipt-print').click();
+        expect((await printRequest).postData()).toContain('week=2027-01-02');
+        expect(await page.evaluate(() => window.receiptPrintCalled)).toBeUndefined();
+        const shareRequest = page.waitForRequest(request => request.url().endsWith(`/proyek/${projectId}/pembayaran/${paymentId}/bagikan`) && request.method() === 'POST');
+        await page.locator('#receipt-share').click();
+        expect((await shareRequest).postDataJSON().week).toBe('2027-01-02');
+        await expect(page.locator('#receipt-whatsapp')).toBeVisible();
+        const shareUrl = new URL(await page.locator('#receipt-whatsapp').getAttribute('href'));
+        expect(shareUrl.hostname).toBe('wa.me');
+        expect(shareUrl.pathname).toBe('/6281234567890');
+        expect(shareUrl.searchParams.get('text')).toContain(`KWT-${paymentId}`);
+        const message = shareUrl.searchParams.get('text');
+        expect(message).toContain('Lampiran kwitansi:');
+        expect(message).toContain('Rekap pembayaran:');
+        expect(message.match(/https?:\/\/[^\s]+/g)).toHaveLength(2);
+        await expect(page.locator('#receipt-status')).toContainText('Dua PDF siap');
+        await page.evaluate(() => {
+            document.getElementById('receipt-modal').dataset.phone = '';
+            window.receiptWhatsAppUrl = null;
+        });
+        const blockedShareRequests = [];
+        page.on('request', request => {
+            if (request.url().endsWith(`/proyek/${projectId}/pembayaran/${paymentId}/bagikan`)) blockedShareRequests.push(request);
+        });
+        let phoneAlert = '';
+        page.once('dialog', async dialog => {
+            phoneAlert = dialog.message();
+            await dialog.accept();
+        });
+        await page.locator('#receipt-share').click();
+        expect(phoneAlert).toContain('Nomor telepon tukang belum diisi');
+        expect(blockedShareRequests).toHaveLength(0);
+        await expect(page.locator('#receipt-whatsapp')).not.toBeVisible();
+        await expect(page.locator('#receipt-status')).toContainText('Nomor telepon tukang belum diisi');
+        expect(await page.evaluate(() => window.receiptWhatsAppUrl)).toBeNull();
+        await modal.getByRole('button', { name: 'Tutup kwitansi' }).click();
+        await expect(modal).not.toBeVisible();
+    } finally {
+        if (paymentId) await page.request.delete(`/pembayaran-proyek/${paymentId}`, { headers });
+        if (projectId) await page.request.delete(`/proyek/${projectId}`, { headers });
+        if (workerId) await page.request.delete(`/tukang/${workerId}`, { headers });
+        if (jobId) await page.request.delete(`/jenis-pekerjaan/${jobId}`, { headers });
+    }
+});
+
 test('login, mobile navigation, dashboard and logout', async ({ page }, testInfo) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -185,6 +268,7 @@ test('tukang CRUD, larger text and dark theme', async ({ page }, testInfo) => {
     await page.getByRole('button', { name: 'Tambah tukang' }).click();
     await page.locator('#user-name').fill(name);
     await page.locator('#user-phone').fill('081234567890');
+    await page.locator('#user-no-rek-dana').fill('DANA 081234567890');
     await page.locator('#user-address').fill('Jalan Melati 10');
     await page.locator('#save-user').click();
     await expect(page.locator('#user-modal')).not.toBeVisible();
@@ -192,19 +276,48 @@ test('tukang CRUD, larger text and dark theme', async ({ page }, testInfo) => {
     await page.locator('.dt-search input').fill(name);
     const row = page.locator('#users-table tbody tr').filter({ hasText: name });
     await expect(row).toHaveCount(1);
+    await expect(row).toContainText('DANA 081234567890');
     expect(await row.locator('td').nth(1).evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(15);
     await row.getByRole('button', { name: 'Edit tukang' }).click();
     await expect(page.locator('#user-phone')).toHaveValue('081234567890');
+    await expect(page.locator('#user-no-rek-dana')).toHaveValue('DANA 081234567890');
+    await page.locator('#user-no-rek-dana').fill('BCA 1234567890');
     await page.locator('#user-status').selectOption('non_aktif');
     await page.locator('#save-user').click();
     await expect(page.locator('#user-modal')).not.toBeVisible();
     await expect(row).toContainText('Non aktif');
+    await expect(row).toContainText('BCA 1234567890');
     await page.getByRole('button', { name: 'Aktifkan mode gelap' }).click();
     await assertFitsScreen(page);
     await page.screenshot({ path: testInfo.outputPath('tukang-dark.png'), fullPage: true });
     await row.getByRole('button', { name: 'Hapus tukang' }).click();
     await page.getByRole('button', { name: 'Ya, hapus tukang' }).click();
     await expect(row).toHaveCount(0);
+});
+
+test('project proposal filters carry over to the inline PDF', async ({ page }) => {
+    await login(page);
+    await page.goto('/dashboard/proyek?rencana=1&tukang=Uji');
+    const link = page.getByRole('link', { name: 'Cetak PDF' });
+    await expect(link).toHaveAttribute('target', '_blank');
+    const url = new URL(await link.getAttribute('href'));
+    expect(url.searchParams.get('rencana')).toBe('1');
+    expect(url.searchParams.get('tukang')).toBe('Uji');
+    const response = await page.request.get(url.href);
+    expect(response.headers()['content-type']).toContain('application/pdf');
+    expect(response.headers()['content-disposition']).toContain('inline');
+    expect((await response.body()).subarray(0, 5).toString()).toBe('%PDF-');
+});
+
+test('weekly payroll recap opens as a PDF', async ({ page }) => {
+    await login(page);
+    await page.goto('/gaji-tukang');
+    const recap = page.getByRole('link', { name: 'Cetak rekap' });
+    await expect(recap).toHaveAttribute('target', '_blank');
+    const response = await page.request.get(await recap.getAttribute('href'));
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-type']).toContain('application/pdf');
+    expect((await response.body()).subarray(0, 5).toString()).toBe('%PDF-');
 });
 
 test('jenis pekerjaan CRUD and tukang with name only', async ({ page }) => {
@@ -225,7 +338,8 @@ test('jenis pekerjaan CRUD and tukang with name only', async ({ page }) => {
     const name = 'Pasang Keramik ' + Date.now();
     await page.getByRole('button', { name: 'Tambah jenis pekerjaan' }).click();
     await page.locator('#user-name').fill(name);
-    await page.locator('#user-jenis').selectOption('unit');
+    await page.locator('#user-jenis').selectOption({ label: 'Unit rumah' });
+    await page.locator('#user-satuan').selectOption('M2');
     await page.locator('#user-nilai').fill('150000,25');
     await expect(page.locator('#user-nilai')).toHaveValue('150.000,25');
     await page.locator('#user-nilai').press('End');
@@ -241,12 +355,15 @@ test('jenis pekerjaan CRUD and tukang with name only', async ({ page }) => {
     await row.getByRole('button', { name: 'Edit jenis pekerjaan' }).click();
     await expect(page.locator('#user-nilai')).toHaveValue('150.000,25');
     await expect(page.locator('#user-jenis')).toHaveValue('unit');
-    await page.locator('#user-jenis').selectOption('non_unit');
+    await expect(page.locator('#user-satuan')).toHaveValue('M2');
+    await page.locator('#user-jenis').selectOption({ label: 'Non unit (Fasum)' });
+    await page.locator('#user-satuan').selectOption('M');
     await page.locator('#user-nilai').fill('200000');
     await page.locator('#user-keterangan').fill('');
     await page.locator('#save-user').click();
     await expect(page.locator('#user-modal')).not.toBeVisible();
     await expect(row).toContainText('200.000');
+    await expect(row.getByRole('cell', { name: 'M', exact: true })).toBeVisible();
     await assertFitsScreen(page);
     await row.getByRole('button', { name: 'Hapus jenis pekerjaan' }).click();
     await page.getByRole('button', { name: 'Ya, hapus jenis pekerjaan' }).click();
@@ -302,6 +419,7 @@ test('project cards, editable automatic value, archive and CRUD', async ({ page 
         await expect(page.locator('#project-archive')).toHaveCount(0);
         await page.getByRole('button', { name: 'Tambah proyek' }).click();
         await page.locator('#project-date').fill('2026-12-23');
+        await expect(page.locator('#project-code')).toHaveValue('PRJ-20261223-…');
         await page.locator('#project-job').selectOption(String(jobId));
         await expect(page.locator('#project-value')).toHaveValue('150.000,25');
         await expect(page.locator('#project-unit-fields')).not.toBeVisible();
@@ -334,6 +452,8 @@ test('project cards, editable automatic value, archive and CRUD', async ({ page 
         projectId = (await (await created).json()).id;
         await expect(page.locator('#project-modal')).not.toBeVisible();
         let card = page.locator(`[data-project-id="${projectId}"]`);
+        const projectCode = `PRJ-20261223-${String(projectId).padStart(5, '0')}`;
+        await expect(card.locator('.project-code')).toHaveText(projectCode);
         await expect(card.locator('.project-value')).toHaveText('Rp 200.000');
         const actionLayout = await card.locator('.project-actions > *').evaluateAll(elements => elements.map(element => ({ top: Math.round(element.getBoundingClientRect().top), color: getComputedStyle(element).backgroundColor })));
         expect(new Set(actionLayout.map(action => action.top)).size).toBe(1);
@@ -344,6 +464,8 @@ test('project cards, editable automatic value, archive and CRUD', async ({ page 
         await projectJobFilter.selectOption(String(unitJobId));
         await expect(card).toBeVisible();
         const projectSearch = page.locator('#project-search');
+        await projectSearch.fill(projectCode);
+        await expect(card).toBeVisible();
         await projectSearch.fill('  ' + name.toUpperCase() + '  ');
         await expect(card).toBeVisible();
         await projectSearch.fill('Tidak ada proyek ' + Date.now());
@@ -355,6 +477,7 @@ test('project cards, editable automatic value, archive and CRUD', async ({ page 
         await assertFitsScreen(page);
         await page.screenshot({ path: testInfo.outputPath('proyek.png'), fullPage: true });
         await card.getByRole('button', { name: 'Edit', exact: true }).click();
+        await expect(page.locator('#project-code')).toHaveValue(projectCode);
         await expect(page.locator('#project-value')).toHaveValue('200.000,00');
         await expect(page.locator('#project-date')).toHaveValue('2026-12-23');
         await expect(page.locator('#project-location')).toHaveValue(String(lot.id_lokasi));
@@ -367,7 +490,11 @@ test('project cards, editable automatic value, archive and CRUD', async ({ page 
         await card.getByRole('link', { name: new RegExp(`Progres dan riwayat proyek ${name}`) }).click();
         await expect(page).toHaveURL(new RegExp(`/progres/${projectId}$`));
         await expect(page.locator('#sidebar nav a.nav-link.active')).toContainText('Proyek');
+        await expect(page.locator('#progress-value strong')).toHaveText('Rp 0');
+        await page.locator('#progress-percentage').fill('25');
+        await expect(page.locator('#progress-value strong')).toHaveText('Rp 50.000');
         await page.locator('#progress-percentage').fill('100');
+        await expect(page.locator('#progress-value strong')).toHaveText('Rp 200.000');
         await page.getByRole('button', { name: 'Simpan progres' }).click();
         await expect(page.locator('.inline-alert.success').filter({ hasText: 'Progres pembangunan berhasil disimpan' })).toBeVisible();
         await page.getByRole('link', { name: 'Kembali ke proyek' }).click();

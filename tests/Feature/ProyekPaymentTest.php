@@ -16,6 +16,127 @@ class ProyekPaymentTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_whatsapp_share_creates_two_private_pdf_snapshots_with_expiring_guest_links(): void
+    {
+        Storage::fake('local');
+        Process::fake();
+        $project = Proyek::factory()->create(['nilai_proyek' => '200000.00']);
+        $project->tukang->update(['phone' => '082221992911']);
+        $payment = ProyekPayment::factory()->for($project)->create([
+            'tanggal' => '2027-01-02', 'jenis' => 'pembayaran', 'jumlah' => '75000.00',
+        ]);
+        $shareUrl = route('payments.share', [$project, $payment]);
+        $this->actingAs(User::factory()->create(['role' => 'mandor']))->postJson($shareUrl)->assertForbidden();
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $this->postJson(route('payments.share', [Proyek::factory()->create(), $payment]))->assertNotFound();
+        $result = $this->postJson($shareUrl, ['week' => '2027-01-02'])->assertOk()
+            ->assertJsonStructure(['receipt_url', 'recap_url', 'whatsapp_url'])->json();
+        $this->assertCount(2, Storage::disk('local')->allFiles('payment-shares'));
+        $this->assertSame('/6282221992911', parse_url($result['whatsapp_url'], PHP_URL_PATH));
+        parse_str(parse_url($result['whatsapp_url'], PHP_URL_QUERY), $query);
+        $this->assertStringContainsString($result['receipt_url'], $query['text']);
+        $this->assertStringContainsString($result['recap_url'], $query['text']);
+        $payment->update(['jumlah' => '100000.00']);
+        auth()->forgetGuards();
+        foreach (['receipt_url', 'recap_url'] as $key) {
+            $response = $this->get($result[$key])->assertOk()->assertHeader('Content-Type', 'application/pdf');
+            $this->assertStringContainsString('Rp 75.000,00', $response->streamedContent());
+            $this->assertStringContainsString('Rp 125.000,00', $response->streamedContent());
+            $this->get(explode('?', $result[$key])[0])->assertForbidden();
+            $this->get($result[$key].'tampered')->assertForbidden();
+        }
+        $this->travel(8)->days();
+        $this->get($result['receipt_url'])->assertForbidden();
+        $this->get($result['recap_url'])->assertForbidden();
+        Process::assertNothingRan();
+    }
+
+    public function test_share_requires_a_valid_worker_phone_before_creating_any_files(): void
+    {
+        Storage::fake('local');
+        $payment = ProyekPayment::factory()->create();
+        $payment->proyek->tukang->update(['phone' => null]);
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->postJson(route('payments.share', [$payment->proyek, $payment]))
+            ->assertUnprocessable()->assertJsonValidationErrors('phone');
+        $this->assertSame([], Storage::disk('local')->allFiles('payment-shares'));
+    }
+
+    public function test_receipt_preview_and_pdf_show_only_the_selected_transaction(): void
+    {
+        Process::fake();
+        $project = Proyek::factory()->create(['nilai_proyek' => '200000.00']);
+        $payment = ProyekPayment::factory()->for($project)->create([
+            'jenis' => 'pembayaran', 'jumlah' => '75000.00', 'keterangan' => 'Pembayaran pilihan',
+        ]);
+        ProyekPayment::factory()->for($project)->create([
+            'jenis' => 'kasbon', 'jumlah' => '25000.00', 'keterangan' => 'Catatan kasbon terpisah',
+        ]);
+        $otherProject = Proyek::factory()->create();
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $this->get(route('proyek.detail', $project))->assertOk()
+            ->assertSee('id="receipt-modal"', false)
+            ->assertSee('data-receipt-preview="'.route('payments.receipt', [$project, $payment]).'"', false)
+            ->assertSee('id="receipt-share"', false);
+        foreach (['payments.receipt', 'payments.receipt.pdf'] as $routeName) {
+            $response = $this->get(route($routeName, [$project, $payment]))->assertOk()
+                ->assertSee('Pembayaran pilihan', false)
+                ->assertSee('Rp 75.000,00', false)
+                ->assertSee('Rp 100.000,00', false)
+                ->assertDontSee('Catatan kasbon terpisah', false);
+            if ($routeName === 'payments.receipt.pdf') {
+                $response->assertHeader('Content-Type', 'application/pdf')
+                    ->assertHeader('Content-Disposition', 'attachment; filename="kwitansi-'.$payment->id.'.pdf"')
+                    ->assertSee('%PDF-', false);
+            }
+            $this->get(route($routeName, [$otherProject, $payment]))->assertNotFound();
+        }
+        Process::assertNothingRan();
+        $this->actingAs(User::factory()->create(['role' => 'mandor']));
+        $this->get(route('payments.receipt', [$project, $payment]))->assertForbidden();
+        $this->get(route('payments.receipt.pdf', [$project, $payment]))->assertForbidden();
+    }
+
+    public function test_kasbon_and_payments_remain_independent_when_saved_edited_and_deleted(): void
+    {
+        $project = Proyek::factory()->create(['nilai_proyek' => '200000.00']);
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $attributes = ['proyek_id' => $project->id, 'tanggal' => '2026-12-26'];
+        $this->postJson(route('payments.store'), $attributes + ['jenis' => 'kasbon', 'jumlah' => '25000.00'])->assertCreated();
+        $response = $this->postJson(route('payments.store'), $attributes + ['jenis' => 'pembayaran', 'jumlah' => '75000.00'])->assertCreated();
+        $payment = ProyekPayment::findOrFail($response->json('id'));
+        $this->assertSame('0.00', $payment->potongan_kasbon);
+        $this->assertSame(7500000, $payment->cashAmountCents());
+        $this->assertSame(10000000, $project->paymentSummary()['remaining']);
+        $this->assertEquals(50, $project->fresh()->pembayaran_persen);
+
+        $this->putJson(route('payments.update', $payment), $attributes + ['jenis' => 'pembayaran', 'jumlah' => '100000.00'])->assertOk();
+        $this->assertSame(10000000, $payment->fresh()->cashAmountCents());
+        $this->assertSame(7500000, $project->paymentSummary()['remaining']);
+        $this->assertEquals(62.5, $project->fresh()->pembayaran_persen);
+
+        $this->postJson(route('payments.store'), $attributes + ['jenis' => 'pembayaran', 'jumlah' => '65000.01'])->assertUnprocessable();
+        $this->assertDatabaseCount('proyek_payments', 2);
+        $this->deleteJson(route('payments.destroy', $payment))->assertOk();
+        $this->assertSame(17500000, $project->paymentSummary()['remaining']);
+        $this->assertEquals(12.5, $project->fresh()->pembayaran_persen);
+    }
+
+    public function test_percentage_migration_recounts_legacy_payments_without_changing_their_amounts(): void
+    {
+        $project = Proyek::factory()->create(['nilai_proyek' => '200000.00', 'pembayaran_persen' => 37.5]);
+        ProyekPayment::factory()->for($project)->create(['jenis' => 'kasbon', 'jumlah' => '25000.00']);
+        $payment = ProyekPayment::factory()->for($project)->create(['jenis' => 'pembayaran', 'jumlah' => '75000.00', 'potongan_kasbon' => '25000.00']);
+        $migration = require database_path('migrations/2026_12_31_143600_recalculate_project_payment_percentages_without_kasbon_deductions.php');
+        $migration->up();
+        $this->assertEquals(50, $project->fresh()->pembayaran_persen);
+        $this->assertSame('75000.00', $payment->fresh()->jumlah);
+        $this->assertSame('25000.00', $payment->fresh()->potongan_kasbon);
+        $this->assertSame(10000000, $project->paymentSummary()['total']);
+        $migration->down();
+        $this->assertEquals(37.5, $project->fresh()->pembayaran_persen);
+    }
+
     public function test_project_can_use_an_exact_retention_amount_for_imported_contracts(): void
     {
         $project = Proyek::factory()->create([
@@ -84,30 +205,18 @@ class ProyekPaymentTest extends TestCase
             ->assertOk()
             ->assertSee('Rincian pembayaran')
             ->assertSee('Lihat PDF')
-            ->assertSee('Rp 50.000,00')
+            ->assertSee('Rp 75.000,00')
             ->assertDontSee('Potong kasbon')
             ->assertDontSee('Minggu pembayaran (Sabtu)')
             ->assertSee('id="payment-schedule"', false)
             ->assertSee('"jumlah":"75000.00"', false)
-            ->assertSee(route('payments.print', [$project, $payment]), false)
+            ->assertSee(route('payments.receipt', [$project, $payment]), false)
             ->assertSee(route('proyek.detail', [$project, 'edit' => $payment->id]), false);
     }
 
-    public function test_recap_shows_net_payments_and_the_project_totals(): void
+    public function test_recap_shows_independent_payments_and_kasbon_in_the_project_totals(): void
     {
-        config(['services.payment_pdf.chrome_path' => PHP_BINARY]);
-        $pdf = "%PDF-1.4\n%%EOF";
-        Process::fake(function (PendingProcess $process) use ($pdf) {
-            $html = file_get_contents($process->path.DIRECTORY_SEPARATOR.'recap.html');
-            $this->assertStringContainsString('Rp 200.000,00', $html);
-            $this->assertStringContainsString('Rp 75.000,00', $html);
-            $this->assertStringContainsString('Rp 125.000,00', $html);
-            $this->assertMatchesRegularExpression('/Ambil minggu ini[^<]*<\/th><td[^>]*>Rp 50\.000,00/', $html);
-            $this->assertStringNotContainsString('window.print()', $html);
-            file_put_contents($process->path.DIRECTORY_SEPARATOR.'recap.pdf', $pdf);
-
-            return Process::result();
-        });
+        Process::fake();
         $project = Proyek::factory()->create(['nilai_proyek' => '200000.00']);
         ProyekPayment::factory()->for($project)->create([
             'jenis' => 'kasbon',
@@ -127,7 +236,14 @@ class ProyekPaymentTest extends TestCase
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf')
             ->assertHeader('Content-Disposition', 'inline; filename="rekap-pembayaran-proyek-'.$project->id.'.pdf"')
-            ->assertContent($pdf);
+            ->assertSee('%PDF-', false)
+            ->assertSee('Rp 200.000,00', false)
+            ->assertSee('Rp 75.000,00', false)
+            ->assertSee('Rp 100.000,00', false)
+            ->assertSee('Ambil minggu ini', false)
+            ->assertSee('Rp 75.000,00', false)
+            ->assertSee('%%EOF', false);
+        Process::assertNothingRan();
     }
 
     public function test_print_sends_only_the_selected_projects_payment_to_the_configured_port(): void
@@ -161,10 +277,10 @@ class ProyekPaymentTest extends TestCase
             return $process->environment['DEALASKA_RECEIPT_PORT'] === 'COM5'
                 && str_starts_with($receipt, "\x1b@")
                 && str_contains($receipt, "Transaksi #{$payment->id}\r\n")
-                && str_contains($receipt, "Diterima: Rp 50.000,00\r\n")
+                && str_contains($receipt, "Diterima: Rp 75.000,00\r\n")
                 && str_contains($receipt, "Nilai proyek: Rp 200.000,00\r\n")
-                && str_contains($receipt, "Sudah diambil: Rp 75.000,00\r\n")
-                && str_contains($receipt, "Sisa proyek: Rp 125.000,00\r\n");
+                && str_contains($receipt, "Sudah diambil: Rp 100.000,00\r\n")
+                && str_contains($receipt, "Sisa proyek: Rp 100.000,00\r\n");
         }, 1);
     }
 

@@ -98,15 +98,15 @@ class ProyekController extends Controller
         $search = mb_substr($request->string('search.value')->toString(), 0, 200);
         if ($search !== '') {
             $query->where(function ($q) use ($search): void {
-                $q->whereHas('jenisPekerjaan', fn ($q) => $q->where('name', 'like', '%'.$search.'%'))->orWhereHas('tukang', fn ($q) => $q->where('name', 'like', '%'.$search.'%'))->orWhere('tukang_lain', 'like', '%'.$search.'%');
+                $q->whereHas('jenisPekerjaan', fn ($q) => $q->where('name', 'like', '%'.$search.'%'))->orWhereHas('tukang', fn ($q) => $q->where('name', 'like', '%'.$search.'%'))->orWhere('tukang_lain', 'like', '%'.$search.'%')->orWhere('kode_proyek', 'like', '%'.$search.'%');
             });
         }
         $filtered = (clone $query)->count();
-        $columns = [1 => 'tgl_mulai', 4 => 'nilai_proyek', 5 => 'pembayaran_persen', 6 => 'pengerjaan_persen'];
-        $column = $columns[$request->integer('order.0.column', 1)] ?? 'tgl_mulai';
+        $columns = [1 => 'kode_proyek', 2 => 'tgl_mulai', 5 => 'nilai_proyek', 6 => 'pembayaran_persen', 7 => 'pengerjaan_persen'];
+        $column = $columns[$request->integer('order.0.column', 2)] ?? 'tgl_mulai';
         $start = max(0, $request->integer('start'));
         $rows = $query->orderBy($column, $request->input('order.0.dir') === 'asc' ? 'asc' : 'desc')->orderByDesc('id')->offset($start)->limit(min(100, max(1, $request->integer('length', 10))))->get();
 
-        return response()->json(['draw' => $request->integer('draw'), 'recordsTotal' => $total, 'recordsFiltered' => $filtered, 'data' => $rows->map(fn ($row, $index) => ['id' => $row->id, 'number' => $start + $index + 1, 'tgl_mulai' => $row->tgl_mulai->format('d/m/Y'), 'pekerjaan' => $row->jenisPekerjaan->name, 'tukang' => $row->displayTukangName(), 'nilai_proyek' => $row->nilai_proyek, 'pembayaran_persen' => $row->pembayaran_persen, 'pengerjaan_persen' => $row->pengerjaan_persen])]);
+        return response()->json(['draw' => $request->integer('draw'), 'recordsTotal' => $total, 'recordsFiltered' => $filtered, 'data' => $rows->map(fn ($row, $index) => ['id' => $row->id, 'number' => $start + $index + 1, 'kode_proyek' => $row->kode_proyek, 'tgl_mulai' => $row->tgl_mulai->format('d/m/Y'), 'pekerjaan' => $row->jenisPekerjaan->name, 'tukang' => $row->displayTukangName(), 'nilai_proyek' => $row->nilai_proyek, 'pembayaran_persen' => $row->pembayaran_persen, 'pengerjaan_persen' => $row->pengerjaan_persen])]);
     }
 }

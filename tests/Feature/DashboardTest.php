@@ -15,6 +15,73 @@ class DashboardTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_job_recap_opens_a_page_with_links_to_each_unfinished_project(): void
+    {
+        $job = JenisPekerjaan::factory()->create();
+        $first = Proyek::factory()->for($job, 'jenisPekerjaan')->create(['nilai_proyek' => '200000.00']);
+        $second = Proyek::factory()->for($job, 'jenisPekerjaan')->create(['nilai_proyek' => '100000.00']);
+        $completed = Proyek::factory()->for($job, 'jenisPekerjaan')->create(['pengerjaan_persen' => 100]);
+        $other = Proyek::factory()->create();
+        ProyekPayment::factory()->for($first)->create(['jenis' => 'kasbon', 'jumlah' => '25000.00']);
+        $url = route('dashboard.job-detail', $job);
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $this->get(route('dashboard'))->assertOk()->assertSee('href="'.$url.'"', false)
+            ->assertDontSee('data-dashboard-detail="job-', false);
+        $this->get($url)->assertOk()->assertSee($job->name)
+            ->assertSee('href="'.route('proyek.detail', $first).'"', false)
+            ->assertSee('href="'.route('proyek.detail', $second).'"', false)
+            ->assertDontSee(route('proyek.detail', $completed), false)
+            ->assertDontSee(route('proyek.detail', $other), false)
+            ->assertSee('Rp 175.000')->assertSee('Rp 275.000')
+            ->assertDontSee('<dialog', false);
+        $this->get(route('dashboard.job-detail', 999999))->assertNotFound();
+        $this->actingAs(User::factory()->create(['role' => 'mandor']))->get($url)->assertForbidden();
+    }
+
+    public function test_saving_progress_updates_this_weeks_proposal_after_paid_amounts(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 10:00:00'));
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $project = Proyek::factory()->create(['nilai_proyek' => '200000.00']);
+        $project->payments()->create([
+            'tanggal' => '2026-12-23',
+            'jenis' => 'pembayaran',
+            'jumlah' => '45000.00',
+        ]);
+
+        $this->post(route('progress.store', $project), ['pengerjaan_persen' => 50])
+            ->assertRedirect(route('progress.show', $project));
+        $this->assertDatabaseHas('proyek_weekly_pay_plans', [
+            'proyek_id' => $project->id,
+            'mulai' => '2026-12-21',
+            'jumlah' => 55000,
+        ]);
+        $this->get(route('dashboard.projects'))->assertOk()
+            ->assertSee('Pengajuan pekan ini')
+            ->assertSee('name="jumlah" value="55000"', false);
+
+        $project->payments()->create([
+            'tanggal' => '2026-12-24',
+            'jenis' => 'pembayaran',
+            'jumlah' => '100000.00',
+        ]);
+        $this->get(route('progress.show', $project))->assertOk()
+            ->assertSee('Pengajuan setelah pembayaran:')
+            ->assertSee('data-paid-cents="14500000"', false)
+            ->assertSee('Pengajuan setelah pembayaran: <strong>Rp 0</strong>', false);
+        $this->post(route('progress.store', $project), ['pengerjaan_persen' => 50])->assertRedirect();
+        $this->assertDatabaseHas('proyek_weekly_pay_plans', ['proyek_id' => $project->id, 'mulai' => '2026-12-21', 'jumlah' => 0]);
+        $this->post(route('progress.store', $project), ['pengerjaan_persen' => 80])->assertRedirect();
+        $this->assertDatabaseCount('proyek_weekly_pay_plans', 1);
+        $this->assertDatabaseHas('proyek_weekly_pay_plans', ['proyek_id' => $project->id, 'mulai' => '2026-12-21', 'jumlah' => 15000]);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-28 10:00:00'));
+        $this->post(route('progress.store', $project), ['pengerjaan_persen' => 100])->assertRedirect();
+        $this->assertDatabaseCount('proyek_weekly_pay_plans', 2);
+        $this->assertDatabaseHas('proyek_weekly_pay_plans', ['proyek_id' => $project->id, 'mulai' => '2026-12-28', 'jumlah' => 55000]);
+    }
+
     public function test_project_list_can_be_filtered_and_weekly_plan_does_not_change_payments(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-24 10:00:00'));
@@ -50,6 +117,14 @@ class DashboardTest extends TestCase
             ->assertSee('Rp 450.000')
             ->assertDontSee('Atap</small>', false);
 
+        $this->get(route('dashboard.projects.pdf', ['jenis_pekerjaan_id' => $job->id]))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertSee('%PDF-', false)
+            ->assertSee('HADAD/WANTO', false)
+            ->assertSee('Rp 1.550.000', false)
+            ->assertSee('%%EOF', false);
+
         $this->post(route('dashboard.project-plan.store', $project), [
             'mulai' => '2026-12-21',
             'jumlah' => 300000,
@@ -80,6 +155,12 @@ class DashboardTest extends TestCase
         $this->get(route('dashboard.projects', ['rencana' => 1]))->assertOk()
             ->assertSee('name="jumlah_disetujui" value="150000"', false)
             ->assertSee('Rp 150.000');
+        $this->get(route('dashboard'))->assertOk()->assertSee(route('dashboard.payments'), false)
+            ->assertViewHas('statistics', fn (array $stats): bool => $stats['weekly_approved'] === 15000000 && $stats['weekly_total'] === 15000000);
+        $this->get(route('dashboard.payments'))->assertOk()->assertSee('HADAD/WANTO')
+            ->assertSee('Rp 150.000')->assertSee(route('dashboard.payments.pdf'), false);
+        $this->get(route('dashboard.payments.pdf'))->assertOk()->assertHeader('Content-Type', 'application/pdf')
+            ->assertSee('%PDF-', false)->assertSee('Rp 150.000', false);
         $this->assertDatabaseCount('proyek_payments', 1);
         $this->travelTo(CarbonImmutable::parse('2026-12-28 10:00:00'));
         $this->get(route('dashboard.projects'))->assertOk()->assertSee('value="0"', false);
@@ -91,6 +172,8 @@ class DashboardTest extends TestCase
             ->assertForbidden();
         $this->post(route('dashboard.project-approval.store', $project), ['mulai' => '2026-12-28', 'jumlah_disetujui' => 1])->assertForbidden();
         $this->get(route('dashboard.projects'))->assertForbidden();
+        $this->get(route('dashboard.payments'))->assertForbidden();
+        $this->get(route('dashboard.payments.pdf'))->assertForbidden();
     }
 
     public function test_dashboard_uses_open_project_balances_and_saved_weekly_payroll(): void
@@ -115,14 +198,21 @@ class DashboardTest extends TestCase
             'projects' => 2,
             'in_progress' => 1,
             'contract_value' => 20000000,
-            'contract_paid' => 7500000,
-            'contract_remaining' => 12500000,
+            'contract_paid' => 10000000,
+            'contract_remaining' => 10000000,
             'retention_remaining' => 3000000,
             'daily_workers' => 1,
             'daily_wages' => 16000000,
-            'weekly_contracts' => 5000000,
+            'weekly_contracts' => 7500000,
             'weekly_plans' => 0,
-            'weekly_total' => 21000000,
-        ])->assertSee('Rp 210.000');
+            'weekly_approved' => 0,
+            'weekly_total' => 16000000,
+        ])->assertSee('Rp 160.000')
+            ->assertSee(route('dashboard.job-detail', $open->jenis_pekerjaan_id), false)
+            ->assertDontSee('id="dashboard-project-detail-job-'.$open->jenis_pekerjaan_id.'"', false)
+            ->assertDontSee('href="'.route('proyek.detail', $completed).'"', false)
+            ->assertSee('data-dashboard-detail="worker-'.$worker->id.'"', false)
+            ->assertSee('id="dashboard-project-detail-worker-'.$worker->id.'"', false)
+            ->assertSeeTextInOrder(['Rekap pekerjaan', 'Rp 200.000', 'Rp 100.000', $worker->name, '1,5 hari', 'Rp 160.000', '21/12/2026', 'Masuk', '22/12/2026', 'Setengah hari', 'PL']);
     }
 }

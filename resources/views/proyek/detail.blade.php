@@ -47,7 +47,7 @@
                         @csrf
                         @method('PATCH')
                         <button type="submit" name="status" value="disetujui" class="btn btn-primary">Setujui</button>
-                        <button type="submit" name="status" value="ditolak" class="btn btn-secondary">Tolak</button>
+                        <button type="submit" name="status" value="ditolak" class="btn btn-danger">Tolak</button>
                     </form>
                 @endif
             @endcan
@@ -58,7 +58,7 @@
 <section class="table-card payment-ledger">
 <div class="table-card-heading">
     <h2>Rincian pembayaran</h2>
-    <a class="btn btn-secondary" href="{{ route('payments.recap', ['proyek' => $project, 'week' => $weekEnd->toDateString()]) }}" target="_blank" rel="noopener">Lihat PDF</a>
+    <a class="btn btn-print" href="{{ route('payments.recap', ['proyek' => $project, 'week' => $weekEnd->toDateString()]) }}" target="_blank" rel="noopener">Lihat PDF</a>
 </div>
 <div class="payment-table-scroll"><table class="payment-table" role="table" aria-label="Rincian pembayaran"><thead><tr><th>Tanggal</th><th>Jenis</th><th>Nilai pembayaran</th><th>Sisa proyek</th><th>Keterangan</th><th>Aksi</th></tr></thead>
 <tbody><tr class="payment-opening">
@@ -78,21 +78,19 @@
 <tr data-payment-id="{{ $transaction->id }}">
     <td data-label="Tanggal">{{ $transaction->tanggal->format('d/m/Y') }}</td>
     <td data-label="Jenis"><span class="role-badge {{ $transaction->jenis === 'kasbon' ? 'job-type-non-unit' : 'job-type-unit' }}">{{ match($transaction->jenis) { 'kasbon' => 'Kasbon', 'retensi' => 'Cair retensi', default => 'Pembayaran' } }}</span></td>
-    <td class="payment-cash" data-label="Nilai pembayaran">{{ $rupiah($transaction->cashAmountCents()) }}</td>
+    <td class="payment-cash" data-label="Nilai pembayaran">
+        {{ $rupiah($transaction->cashAmountCents()) }}
+    </td>
     <td data-label="Sisa proyek">{{ $rupiah($runningBalance) }}</td>
     <td class="payment-note" data-label="Keterangan">{{ $transaction->keterangan ?? '-' }}<small>{{ $transaction->user?->name }}</small></td>
     <td class="payment-actions">
         <div class="row-actions">
-            <form method="POST" action="{{ route('payments.print', [$project, $transaction]) }}" data-loading-form>
-                @csrf
-                <input type="hidden" name="week" value="{{ $weekEnd->toDateString() }}">
-                <button class="btn btn-primary" type="submit"><span class="spinner" hidden></span><span data-button-label>Cetak</span></button>
-            </form>
-            <a class="btn btn-secondary" href="{{ $transaction->jenis === 'kasbon' ? route('kasbon.index', ['edit' => $transaction->id, 'proyek' => $project->id]) : route('proyek.detail', [$project, 'edit' => $transaction->id]).'#payment-entry' }}">Edit</a>
+            <button class="btn btn-print" type="button" data-receipt-preview="{{ route('payments.receipt', [$project, $transaction]) }}" data-receipt-pdf="{{ route('payments.receipt.pdf', [$project, $transaction]) }}" data-receipt-id="{{ $transaction->id }}" data-receipt-print="{{ route('payments.print', [$project, $transaction]) }}" data-receipt-share="{{ route('payments.share', [$project, $transaction]) }}" aria-haspopup="dialog">Cetak</button>
+            <a class="btn btn-edit" href="{{ $transaction->jenis === 'kasbon' ? route('kasbon.index', ['edit' => $transaction->id, 'proyek' => $project->id]) : route('proyek.detail', [$project, 'edit' => $transaction->id]).'#payment-entry' }}">Edit</a>
             <form method="POST" action="{{ route('payments.destroy', $transaction) }}" data-confirm-payment-delete>
                 @csrf
                 @method('DELETE')
-                <button class="btn btn-secondary" type="submit">Hapus</button>
+                <button class="btn btn-danger" type="submit">Hapus</button>
             </form>
         </div>
     </td>
@@ -101,6 +99,25 @@
 </tbody></table></div>
 </section>
 </div>
+<dialog class="user-modal receipt-modal" id="receipt-modal" aria-labelledby="receipt-modal-title" data-phone="{{ $project->tukang?->phone }}" data-week="{{ $weekEnd->toDateString() }}">
+    <div class="modal-heading">
+        <h2 id="receipt-modal-title">Kwitansi pembayaran</h2>
+        <form method="dialog"><button type="submit" class="icon-button" aria-label="Tutup kwitansi"><x-icon name="x" /></button></form>
+    </div>
+    <p class="field-hint" id="receipt-status" role="status" aria-live="polite"></p>
+    <iframe id="receipt-frame" title="Pratinjau kwitansi pembayaran"></iframe>
+    <div class="receipt-toolbar">
+        <form method="POST" id="receipt-print-form" data-loading-form>
+            @csrf
+            <input type="hidden" name="week" value="{{ $weekEnd->toDateString() }}">
+            <button type="submit" class="btn btn-primary" id="receipt-print" disabled><span class="spinner" hidden></span><span data-button-label>Print</span></button>
+        </form>
+        <a class="btn btn-print" id="receipt-pdf" download>PDF</a>
+        <button type="button" class="btn btn-secondary" id="receipt-share" title="Kirim melalui WhatsApp" disabled>Kirim</button>
+        <a class="btn btn-secondary" id="receipt-whatsapp" target="_blank" rel="noopener noreferrer" hidden>Buka WhatsApp</a>
+    </div>
+    <p class="field-hint">Kirim membuat PDF kwitansi dan rekap pembayaran, lalu menyertakan tautan keduanya dalam pesan WhatsApp. Tautan dapat dibuka tanpa login dan berlaku 7 hari.</p>
+</dialog>
 <dialog class="user-modal payment-entry" id="payment-entry" aria-labelledby="payment-modal-title" @if(! $progressErrors && ! $errors->kasbon->any() && ($editing || $paymentErrors || request()->boolean('tambah'))) data-reopen @endif>
 <div class="modal-heading">
     <h2 id="payment-modal-title">{{ $editing ? 'Edit pembayaran' : 'Tambah pembayaran' }}</h2>
@@ -115,9 +132,9 @@
 <input type="hidden" name="proyek_id" value="{{ $project->id }}">
 <div class="field"><label for="payment-date">Tanggal</label><input id="payment-date" type="date" name="tanggal" value="{{ $paymentErrors ? old('tanggal') : ($editing?->tanggal->toDateString() ?? $defaultDate) }}" required></div>
 <div class="field"><label for="payment-kind">Jenis</label>@if($editing)<input type="hidden" name="jenis" value="{{ $editing->jenis }}">@endif<select id="payment-kind" name="jenis" @if($editing) disabled @endif><option value="pembayaran" @selected(old('jenis', $editing?->jenis) === 'pembayaran')>Pembayaran mingguan</option><option value="retensi" @selected(old('jenis', $editing?->jenis) === 'retensi')>Pencairan retensi</option></select></div>
-<div class="field payment-amount-field"><label for="payment-amount">Nilai pembayaran sebelum potong kasbon (Rp)</label><input id="payment-amount" name="jumlah" type="text" data-number-format="currency" data-decimals="2" value="{{ $paymentErrors ? old('jumlah') : $editing?->jumlah }}" inputmode="decimal" required maxlength="22"></div>
+<div class="field payment-amount-field"><label for="payment-amount">Nilai pembayaran (Rp)</label><input id="payment-amount" name="jumlah" type="text" data-number-format="currency" data-decimals="2" value="{{ $paymentErrors ? old('jumlah') : $editing?->jumlah }}" inputmode="decimal" required maxlength="22"></div>
 <div class="field"><label for="payment-note">Keterangan</label><textarea id="payment-note" name="keterangan" rows="2" maxlength="1000">{{ $paymentErrors ? old('keterangan') : $editing?->keterangan }}</textarea></div>
-<p class="field-hint">Retensi hanya dicairkan setelah pengerjaan 100%. Perubahan tanggal atau nominal akan menghitung ulang potongan kasbon sesuai urutan transaksi.</p>
+<p class="field-hint">Kasbon dan pembayaran dicatat terpisah, masing-masing mengurangi sisa proyek. Retensi hanya dicairkan setelah pengerjaan 100%.</p>
 <div class="payment-form-actions"><button class="btn btn-primary" type="submit"><span class="spinner" hidden></span><span data-button-label>Simpan pembayaran</span></button>@if($editing)<a class="btn btn-secondary" href="{{ route('proyek.detail', $project) }}">Batal</a>@endif</div>
 </form>
 @php

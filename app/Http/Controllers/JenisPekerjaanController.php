@@ -19,7 +19,7 @@ class JenisPekerjaanController extends Controller
     public function data(Request $request): JsonResponse
     {
         $search = mb_substr((string) $request->input('search.value', ''), 0, 255);
-        $query = JenisPekerjaan::query()->select(['id', 'name', 'jenis', 'nilai_borongan', 'keterangan', 'created_at']);
+        $query = JenisPekerjaan::query()->select(['id', 'name', 'jenis', 'satuan', 'nilai_borongan', 'keterangan', 'created_at']);
         $total = JenisPekerjaan::count();
 
         if ($search !== '') {
@@ -30,8 +30,8 @@ class JenisPekerjaanController extends Controller
         }
 
         $filtered = (clone $query)->count();
-        $columns = [1 => 'name', 2 => 'jenis', 3 => 'nilai_borongan', 4 => 'keterangan'];
-        $column = $columns[(int) $request->input('order.0.column', 4)] ?? 'created_at';
+        $columns = [1 => 'name', 2 => 'jenis', 3 => 'satuan', 4 => 'nilai_borongan', 5 => 'keterangan'];
+        $column = $columns[(int) $request->input('order.0.column', 5)] ?? 'created_at';
         $direction = $request->input('order.0.dir') === 'asc' ? 'asc' : 'desc';
         $offset = max(0, $request->integer('start'));
         $length = min(100, max(1, $request->integer('length', 10)));
@@ -46,6 +46,7 @@ class JenisPekerjaanController extends Controller
                 'number' => $offset + $index + 1,
                 'name' => $user->name,
                 'jenis' => $user->jenis,
+                'satuan' => $user->satuan,
                 'nilai_borongan' => $user->nilai_borongan,
                 'keterangan' => $user->keterangan,
                 'joined' => $user->created_at->translatedFormat('d M Y'),
@@ -55,7 +56,7 @@ class JenisPekerjaanController extends Controller
 
     public function show(JenisPekerjaan $jenisPekerjaan): JsonResponse
     {
-        return response()->json($jenisPekerjaan->only(['id', 'name', 'jenis', 'nilai_borongan', 'keterangan']));
+        return response()->json($jenisPekerjaan->only(['id', 'name', 'jenis', 'satuan', 'nilai_borongan', 'keterangan']));
     }
 
     public function store(SaveJenisPekerjaanRequest $request): JsonResponse

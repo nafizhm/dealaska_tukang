@@ -20,21 +20,22 @@ class TukangController extends Controller
     public function data(Request $request): JsonResponse
     {
         $search = mb_substr((string) $request->input('search.value', ''), 0, 255);
-        $query = Tukang::query()->select(['id', 'name', 'phone', 'address', 'jenis', 'status', 'created_at']);
+        $query = Tukang::query()->select(['id', 'name', 'phone', 'no_rek_dana', 'address', 'jenis', 'status', 'created_at']);
         $total = Tukang::count();
 
         if ($search !== '') {
             $query->where(function ($query) use ($search): void {
                 $query->where('name', 'like', '%'.$search.'%')
                     ->orWhere('phone', 'like', '%'.$search.'%')
+                    ->orWhere('no_rek_dana', 'like', '%'.$search.'%')
                     ->orWhere('address', 'like', '%'.$search.'%')
                     ->orWhere('jenis', 'like', '%'.$search.'%');
             });
         }
 
         $filtered = (clone $query)->count();
-        $columns = [1 => 'name', 2 => 'phone', 3 => 'address', 4 => 'jenis', 5 => 'status'];
-        $column = $columns[(int) $request->input('order.0.column', 5)] ?? 'created_at';
+        $columns = [1 => 'name', 2 => 'phone', 3 => 'no_rek_dana', 4 => 'address', 5 => 'jenis', 6 => 'status'];
+        $column = $columns[(int) $request->input('order.0.column', 6)] ?? 'created_at';
         $direction = $request->input('order.0.dir') === 'asc' ? 'asc' : 'desc';
         $offset = max(0, $request->integer('start'));
         $length = min(100, max(1, $request->integer('length', 10)));
@@ -49,6 +50,7 @@ class TukangController extends Controller
                 'number' => $offset + $index + 1,
                 'name' => $user->name,
                 'phone' => $user->phone,
+                'no_rek_dana' => $user->no_rek_dana,
                 'address' => $user->address,
                 'jenis' => $user->jenis,
                 'status' => $user->status,
@@ -59,7 +61,7 @@ class TukangController extends Controller
 
     public function show(Tukang $tukang): JsonResponse
     {
-        return response()->json($tukang->only(['id', 'name', 'phone', 'address', 'status', 'gaji_per_hari', 'jenis']));
+        return response()->json($tukang->only(['id', 'name', 'phone', 'no_rek_dana', 'address', 'status', 'gaji_per_hari', 'jenis']));
     }
 
     public function store(SaveTukangRequest $request): JsonResponse

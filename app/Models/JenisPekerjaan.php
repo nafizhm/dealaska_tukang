@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
-#[Fillable(['name', 'jenis', 'nilai_borongan', 'keterangan'])]
+#[Fillable(['name', 'jenis', 'satuan', 'nilai_borongan', 'keterangan'])]
 class JenisPekerjaan extends Model
 {
     /** @use HasFactory<JenisPekerjaanFactory> */

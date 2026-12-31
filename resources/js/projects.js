@@ -1,4 +1,4 @@
-﻿import { setNumericValue } from './numeric-inputs';
+import { setNumericValue } from './numeric-inputs';
 
 export async function initializeProjects() {
     const { default: Swal } = await import('sweetalert2');
@@ -66,7 +66,7 @@ export async function initializeProjects() {
         if (!response.ok) throw { errors: data.errors, message: response.status === 401 || response.status === 419 ? 'Sesi berakhir. Muat ulang halaman dan masuk kembali.' : (response.status >= 500 ? 'Permintaan gagal. Silakan coba lagi.' : data.message) };
         return data;
     };
-    const alertError = error => Swal.fire({ icon: 'error', title: 'Gagal memproses', text: error.message || 'Periksa koneksi Anda.', confirmButtonColor: '#142e35' });
+    const alertError = error => Swal.fire({ icon: 'error', title: 'Gagal memproses', text: error.message || 'Periksa koneksi Anda.', confirmButtonColor: '#176457' });
     const notify = message => Swal.fire({ toast: true, icon: 'success', position: 'top-end', title: message, showConfirmButton: false, timer: 3000 });
     async function refresh() {
         if (archiveTable) { archiveTable.ajax.reload(null, false); return; }
@@ -87,7 +87,7 @@ export async function initializeProjects() {
         const element = document.getElementById('project-archive');
         DataTable.ext.errMode = 'none';
         archiveTable = new DataTable(element, {
-            serverSide: true, processing: true, autoWidth: false, order: [[1, 'desc']], searchDelay: 350,
+            serverSide: true, processing: true, autoWidth: false, order: [[2, 'desc']], searchDelay: 350,
             pageLength: 10, lengthMenu: [10, 25, 50, 100],
             ajax: async (data, callback) => {
                 const params = new URLSearchParams();
@@ -101,21 +101,24 @@ export async function initializeProjects() {
             },
             columns: [
                 { data: 'number', className: 'col-number', width: '32px', orderable: false },
+                { data: 'kode_proyek', render: DataTable.render.text() },
                 { data: 'tgl_mulai', render: DataTable.render.text() },
                 { data: 'pekerjaan', render: DataTable.render.text(), orderable: false },
                 { data: 'tukang', render: DataTable.render.text(), orderable: false },
                 { data: 'nilai_proyek', className: 'currency-cell', render: value => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(value)) },
                 { data: 'pembayaran_persen', render: value => `${Number(value)}%` },
                 { data: 'pengerjaan_persen', render: value => `${Number(value)}%` },
-                { data: null, orderable: false, className: 'col-actions', render: (_value, _type, row) => `<div class="row-actions"><a class="btn btn-primary" href="${base}/${Number(row.id)}/detail">Detail / Pembayaran</a><a class="btn btn-secondary" href="${progressBase}/${Number(row.id)}">Progres & riwayat</a><button type="button" class="btn btn-secondary" data-project-edit="${Number(row.id)}">Edit</button><button type="button" class="btn btn-secondary" data-project-delete="${Number(row.id)}">Hapus</button></div>` },
+                { data: null, orderable: false, className: 'col-actions', render: (_value, _type, row) => `<div class="row-actions"><a class="btn btn-secondary" href="${base}/${Number(row.id)}/detail">Detail / Pembayaran</a><a class="btn btn-secondary" href="${progressBase}/${Number(row.id)}">Progres & riwayat</a><button type="button" class="btn btn-edit" data-project-edit="${Number(row.id)}">Edit</button><button type="button" class="btn btn-danger" data-project-delete="${Number(row.id)}">Hapus</button></div>` },
             ],
-            language: { search: 'Cari', searchPlaceholder: 'Cari pekerjaan atau tukang...', lengthMenu: '_MENU_ proyek per halaman', info: 'Menampilkan _START_ - _END_ dari _TOTAL_ proyek', infoEmpty: 'Belum ada arsip', infoFiltered: '(dari _MAX_ proyek)', emptyTable: 'Belum ada proyek di arsip.', zeroRecords: 'Proyek tidak ditemukan.', processing: 'Memuat data...', paginate: { first: '«', previous: '‹', next: '›', last: '»' } },
+            language: { search: 'Cari', searchPlaceholder: 'Cari kode, pekerjaan atau tukang...', lengthMenu: '_MENU_ proyek per halaman', info: 'Menampilkan _START_ - _END_ dari _TOTAL_ proyek', infoEmpty: 'Belum ada arsip', infoFiltered: '(dari _MAX_ proyek)', emptyTable: 'Belum ada proyek di arsip.', zeroRecords: 'Proyek tidak ditemukan.', processing: 'Memuat data...', paginate: { first: '«', previous: '‹', next: '›', last: '»' } },
         });
     }
     function showForm(project = null) {
         form.reset();
         clearErrors();
         editingId = project?.id ?? null;
+        document.getElementById('project-code').value = project?.kode_proyek ?? '';
+        updateProjectCode();
         document.getElementById('project-modal-title').textContent = project ? 'Edit proyek' : 'Tambah proyek';
         const paymentFields = document.getElementById('project-payment-fields');
         paymentFields.hidden = !project;
@@ -135,6 +138,12 @@ export async function initializeProjects() {
         form.elements.tgl_mulai.focus();
     }
     document.getElementById('add-project')?.addEventListener('click', () => showForm());
+    form.elements.tgl_mulai.addEventListener('input', updateProjectCode);
+    function updateProjectCode() {
+        if (editingId) return;
+        const date = form.elements.tgl_mulai.value;
+        document.getElementById('project-code').value = /^\d{4}-\d{2}-\d{2}$/.test(date) ? `PRJ-${date.replaceAll('-', '')}-…` : '';
+    }
     form.elements.jenis_pekerjaan_id.addEventListener('change', event => {
         setNumericValue(form.elements.nilai_proyek, event.target.selectedOptions[0]?.dataset.value ?? '');
         locationInput.value = '';
@@ -155,7 +164,7 @@ export async function initializeProjects() {
         try {
             if (button.dataset.projectEdit) showForm(await request(`${base}/${button.dataset.projectEdit}`));
             else {
-                const result = await Swal.fire({ icon: 'warning', title: 'Hapus proyek?', text: 'Data proyek akan dihapus permanen.', showCancelButton: true, confirmButtonText: 'Ya, hapus', cancelButtonText: 'Batal', reverseButtons: true, focusCancel: true, showLoaderOnConfirm: true, confirmButtonColor: '#a94f40', allowOutsideClick: () => !Swal.isLoading(), allowEscapeKey: () => !Swal.isLoading(), preConfirm: async () => {
+                const result = await Swal.fire({ icon: 'warning', title: 'Hapus proyek?', text: 'Data proyek akan dihapus permanen.', showCancelButton: true, confirmButtonText: 'Ya, hapus', cancelButtonText: 'Batal', reverseButtons: true, focusCancel: true, showLoaderOnConfirm: true, confirmButtonColor: '#a12e40', cancelButtonColor: '#24558a', allowOutsideClick: () => !Swal.isLoading(), allowEscapeKey: () => !Swal.isLoading(), preConfirm: async () => {
                     try { return await request(`${base}/${button.dataset.projectDelete}`, { method: 'DELETE' }); }
                     catch (failure) { Swal.showValidationMessage('Proyek gagal dihapus. Silakan coba lagi.'); return false; }
                 } });

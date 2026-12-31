@@ -17,7 +17,8 @@
         { data: 'luas_tanah', render: number }, { data: 'luas_bangunan', render: number },
         { data: 'hrg_jual', className: 'currency-cell', render: currency }, { data: 'status', defaultContent: '-', render: text },
     );
-    columns.push({ data: null, orderable: false, className: 'col-actions', render: () => '<button class="btn btn-secondary property-detail" type="button">Detail</button>' });
+    const editButton = lokasi ? ' <button class="btn btn-edit location-edit" type="button">Edit</button>' : '';
+    columns.push({ data: null, orderable: false, className: 'col-actions', render: () => '<button class="btn btn-secondary property-detail" type="button">Detail</button>' + editButton });
     DataTable.ext.errMode = 'none';
     const table = new DataTable(element, {
         serverSide: true, processing: true, autoWidth: false, order: [[1, 'asc']], searchDelay: 350,
@@ -49,6 +50,45 @@
             paginate: { first: '«', previous: '‹', next: '›', last: '»' },
         },
     });
+    if (lokasi) {
+        const dialog = document.getElementById('location-edit');
+        const form = document.getElementById('location-form');
+        const feedback = form.querySelector('[role="alert"]');
+        const save = form.querySelector('button[type="submit"]');
+        element.addEventListener('click', event => {
+            const button = event.target.closest('.location-edit');
+            if (!button || save.disabled) return;
+            const row = table.row(button.closest('tr')).data();
+            form.action = row.update_url;
+            for (const field of ['nama_kavling', 'nama_singkat', 'alamat']) {
+                form.elements[field].value = row[field] ?? '';
+            }
+            feedback.textContent = '';
+            dialog.showModal();
+        });
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (save.disabled) return;
+            save.disabled = true;
+            feedback.textContent = '';
+            try {
+                const response = await fetch(form.action, {
+                    method: 'POST', body: new FormData(form), headers: { Accept: 'application/json' },
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    feedback.textContent = result.errors ? Object.values(result.errors).flat().join(' ') : result.message;
+                    return;
+                }
+                dialog.close();
+                table.ajax.reload(null, false);
+            } catch {
+                feedback.textContent = 'Lokasi gagal disimpan. Silakan coba lagi.';
+            } finally {
+                save.disabled = false;
+            }
+        });
+    }
     document.getElementById('location-filter')?.addEventListener('change', () => table.ajax.reload());
     document.getElementById('property-retry').addEventListener('click', () => table.ajax.reload());
     document.getElementById('close-property').addEventListener('click', () => modal.close());

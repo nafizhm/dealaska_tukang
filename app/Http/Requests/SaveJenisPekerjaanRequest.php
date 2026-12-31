@@ -25,6 +25,7 @@ class SaveJenisPekerjaanRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:150'],
             'jenis' => ['required', 'in:unit,non_unit'],
+            'satuan' => ['sometimes', 'required', 'in:Unit,M2,M'],
             'nilai_borongan' => ['required', 'numeric', 'min:0', 'max:9999999999999.99', 'decimal:0,2'],
             'keterangan' => ['nullable', 'string', 'max:2000'],
         ];
@@ -32,11 +33,11 @@ class SaveJenisPekerjaanRequest extends FormRequest
 
     public function attributes(): array
     {
-        return ['name' => 'Nama pekerjaan', 'jenis' => 'Jenis', 'nilai_borongan' => 'Nilai borongan', 'keterangan' => 'Keterangan'];
+        return ['name' => 'Nama pekerjaan', 'jenis' => 'Jenis pekerjaan', 'satuan' => 'Satuan pekerjaan', 'nilai_borongan' => 'Nilai borongan', 'keterangan' => 'Keterangan'];
     }
 
     public function messages(): array
     {
-        return ['required' => ':attribute wajib diisi.', 'numeric' => ':attribute harus berupa angka.', 'min' => ':attribute minimal :min.', 'max' => ':attribute melebihi batas :max.', 'decimal' => ':attribute maksimal 2 angka desimal.'];
+        return ['satuan.in' => 'Pilih Unit, M2, atau M.', 'required' => ':attribute wajib diisi.', 'numeric' => ':attribute harus berupa angka.', 'min' => ':attribute minimal :min.', 'max' => ':attribute melebihi batas :max.', 'decimal' => ':attribute maksimal 2 angka desimal.'];
     }
 }

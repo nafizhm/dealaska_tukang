@@ -26,10 +26,11 @@ class SaveTukangRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:100'],
             'phone' => ['nullable', 'string', 'max:30', 'regex:/^\+?[0-9][0-9() .-]{5,29}$/'],
+            'no_rek_dana' => ['nullable', 'string', 'max:100'],
             'address' => ['nullable', 'string', 'max:2000'],
             'status' => ['nullable', Rule::in(['aktif', 'non_aktif'])],
             'jenis' => ['sometimes', 'required', Rule::in(['harian', 'borongan'])],
-            'gaji_per_hari' => ['sometimes', 'required', 'integer', 'between:0,1000000000'],
+            'gaji_per_hari' => ['nullable', 'required_if:jenis,harian', 'integer', 'between:0,1000000000'],
         ];
     }
 
@@ -40,6 +41,6 @@ class SaveTukangRequest extends FormRequest
 
     public function attributes(): array
     {
-        return ['name' => 'Nama', 'phone' => 'No telp', 'address' => 'Alamat', 'status' => 'Status', 'gaji_per_hari' => 'Gaji per hari', 'jenis' => 'Jenis tukang'];
+        return ['name' => 'Nama', 'phone' => 'No telp', 'no_rek_dana' => 'No rek / Dana', 'address' => 'Alamat', 'status' => 'Status', 'gaji_per_hari' => 'Gaji per hari', 'jenis' => 'Jenis tukang'];
     }
 }

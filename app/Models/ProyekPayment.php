@@ -31,7 +31,7 @@ class ProyekPayment extends Model
 
     public function cashAmountCents(): int
     {
-        return self::toCents($this->jumlah) - self::toCents($this->potongan_kasbon ?? '0.00');
+        return self::toCents($this->jumlah);
     }
 
     public static function toCents(string $amount): int

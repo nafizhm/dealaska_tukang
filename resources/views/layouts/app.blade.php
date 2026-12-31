@@ -19,6 +19,7 @@
             <a href="{{ route('jenis-pekerjaan.index') }}" class="nav-link {{ request()->routeIs('jenis-pekerjaan.*') ? 'active' : '' }}" @if(request()->routeIs('jenis-pekerjaan.*')) aria-current="page" @endif><x-icon name="layers" /><span>Jenis Pekerjaan</span><x-icon name="chevron-right" class="nav-arrow" /></a>
             @can('manage-users')
                 <a href="{{ route('users.index') }}" class="nav-link {{ request()->routeIs('users.*') ? 'active' : '' }}" @if(request()->routeIs('users.*')) aria-current="page" @endif><x-icon name="users-round" /><span>Pengguna</span><x-icon name="chevron-right" class="nav-arrow" /></a>
+                <a href="{{ route('activity.index') }}" class="nav-link {{ request()->routeIs('activity.index') ? 'active' : '' }}" @if(request()->routeIs('activity.index')) aria-current="page" @endif><x-icon name="clipboard-list" /><span>Log aktivitas pengguna</span><x-icon name="chevron-right" class="nav-arrow" /></a>
             @endcan
             @endcan
         </nav>

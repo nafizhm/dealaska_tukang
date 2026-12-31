@@ -5,11 +5,44 @@ namespace Tests\Feature;
 use App\Models\Tukang;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Process;
 use Tests\TestCase;
 
 class GajiTukangTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_saved_weekly_recap_opens_as_inline_pdf(): void
+    {
+        Process::fake();
+        $worker = Tukang::factory()->create(['name' => 'Tukang Rekap Uji', 'gaji_per_hari' => 100000]);
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $this->postJson(route('gaji-tukang.store'), [
+            'mulai' => '2026-12-21',
+            'versi' => 0,
+            'rows' => [['id' => $worker->id, 'hari' => ['M', '0.5', '', '', '', '', 'M'], 'tambahan_gaji' => 25000]],
+        ])->assertOk();
+
+        $this->get(route('gaji-tukang.index', ['minggu' => '2026-12-24']))
+            ->assertOk()
+            ->assertSee(route('gaji-tukang.recap', ['minggu' => '2026-12-21']), false);
+        $this->get(route('gaji-tukang.recap', ['minggu' => '2026-12-24']))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'inline; filename="rekap-gaji-tukang-20261221.pdf"')
+            ->assertSee('%PDF-', false)
+            ->assertSee('Tukang Rekap Uji', false)
+            ->assertSee('Rp 100.000', false)
+            ->assertSee('Rp 25.000', false)
+            ->assertSee('Minggu', false)
+            ->assertSee('Rp 275.000', false)
+            ->assertSee('%%EOF', false);
+        Process::assertNothingRan();
+
+        $this->actingAs(User::factory()->create(['role' => 'mandor']))
+            ->get(route('gaji-tukang.recap', ['minggu' => '2026-12-24']))
+            ->assertForbidden();
+    }
 
     public function test_only_daily_workers_are_listed_and_accepted_in_payroll(): void
     {
@@ -30,7 +63,7 @@ class GajiTukangTest extends TestCase
         ])->assertUnprocessable()->assertJsonValidationErrors('rows');
         $this->assertDatabaseCount('tukang_payroll_entries', 0);
 
-        $this->putJson(route('tukang.update', $contractor), ['name' => $contractor->name, 'jenis' => 'harian'])->assertOk();
+        $this->putJson(route('tukang.update', $contractor), ['name' => $contractor->name, 'jenis' => 'harian', 'gaji_per_hari' => 100000])->assertOk();
         $this->get(route('gaji-tukang.index'))->assertOk()->assertSee($contractor->name);
     }
 

@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
-#[Fillable(['name', 'phone', 'address', 'status', 'gaji_per_hari', 'jenis'])]
+#[Fillable(['name', 'phone', 'no_rek_dana', 'address', 'status', 'gaji_per_hari', 'jenis'])]
 class Tukang extends Model
 {
     /** @use HasFactory<TukangFactory> */

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\HtmlToPdf;
 use App\Http\Requests\SaveProyekPaymentRequest;
 use App\Models\Proyek;
 use App\Models\ProyekPayment;
@@ -12,10 +13,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -24,6 +25,83 @@ use Throwable;
 
 class ProyekPaymentController extends Controller
 {
+    public function __construct(private HtmlToPdf $htmlToPdf) {}
+
+    public function shareReceipt(Request $request, Proyek $proyek, ProyekPayment $payment): JsonResponse
+    {
+        abort_unless($payment->proyek_id === $proyek->id, 404);
+        $request->validate(['week' => ['nullable', 'date_format:Y-m-d']]);
+        $proyek->loadMissing(['tukang', 'jenisPekerjaan', 'lokasi', 'kavling']);
+        $rawPhone = trim($proyek->tukang?->phone ?? '');
+        $phone = preg_replace('/\D/', '', $rawPhone);
+        if (str_starts_with($phone, '0')) {
+            $phone = '62'.substr($phone, 1);
+        } elseif (str_starts_with($phone, '8')) {
+            $phone = '62'.$phone;
+        }
+        if (! preg_match('/\A[+\d() .-]+\z/', $rawPhone) || ! preg_match('/\A[1-9]\d{7,14}\z/', $phone)) {
+            throw ValidationException::withMessages(['phone' => 'Nomor telepon tukang belum diisi atau tidak valid. Perbarui nomor di Data Tukang.']);
+        }
+        $receipt = $this->htmlToPdf->render(view('proyek.receipt', [
+            'project' => $proyek, 'payment' => $payment, 'summary' => $proyek->paymentSummary(),
+        ])->render(), [55, 135], 'P');
+        $recap = $this->renderRecap($request, $proyek);
+        $token = (string) Str::uuid();
+        $directory = 'payment-shares/'.$token;
+        $disk = Storage::disk('local');
+        try {
+            if (! $disk->put($directory.'/kwitansi.pdf', $receipt) || ! $disk->put($directory.'/rekap.pdf', $recap)) {
+                throw new RuntimeException('Lampiran pembayaran gagal disimpan. Silakan coba lagi.');
+            }
+        } catch (Throwable $exception) {
+            $disk->deleteDirectory($directory);
+            throw $exception;
+        }
+        $expiresAt = now()->addDays(7);
+        $receiptUrl = URL::temporarySignedRoute('payments.shared-document', $expiresAt, ['token' => $token, 'document' => 'kwitansi']);
+        $recapUrl = URL::temporarySignedRoute('payments.shared-document', $expiresAt, ['token' => $token, 'document' => 'rekap']);
+        $amount = 'Rp '.number_format($payment->cashAmountCents() / 100, 2, ',', '.');
+        $message = "Kwitansi KWT-{$payment->id}\nTanggal: {$payment->tanggal->format('d/m/Y')}\nTukang: {$proyek->displayTukangName()}\nPekerjaan: {$proyek->jenisPekerjaan->name}\nNominal: {$amount}\n\nLampiran kwitansi:\n{$receiptUrl}\n\nRekap pembayaran:\n{$recapUrl}\n\nTautan berlaku 7 hari.";
+
+        return response()->json([
+            'receipt_url' => $receiptUrl,
+            'recap_url' => $recapUrl,
+            'whatsapp_url' => 'https://wa.me/'.$phone.'?'.http_build_query(['text' => $message], encoding_type: PHP_QUERY_RFC3986),
+        ]);
+    }
+
+    public function sharedDocument(string $token, string $document): StreamedResponse
+    {
+        $disk = Storage::disk('local');
+        $path = 'payment-shares/'.$token.'/'.$document.'.pdf';
+        abort_unless($disk->exists($path), 404);
+
+        return $disk->response($path, $document.'.pdf', [
+            'Content-Type' => 'application/pdf',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
+        ]);
+    }
+
+    public function receipt(Request $request, Proyek $proyek, ProyekPayment $payment): Response
+    {
+        abort_unless($payment->proyek_id === $proyek->id, 404);
+        $proyek->loadMissing(['tukang', 'jenisPekerjaan', 'lokasi', 'kavling']);
+        $data = ['project' => $proyek, 'payment' => $payment, 'summary' => $proyek->paymentSummary()];
+        if ($request->routeIs('payments.receipt.pdf')) {
+            $pdf = $this->htmlToPdf->render(view('proyek.receipt', $data)->render(), [55, 135], 'P');
+
+            return response($pdf, 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'attachment; filename="kwitansi-'.$payment->id.'.pdf"',
+                'Cache-Control' => 'private, no-store',
+            ]);
+        }
+
+        return response()->view('proyek.receipt', $data)->header('Cache-Control', 'private, no-store');
+    }
+
     public function printReceipt(Request $request, Proyek $proyek, ProyekPayment $payment): RedirectResponse
     {
         abort_unless($payment->proyek_id === $proyek->id, 404);
@@ -118,7 +196,6 @@ class ProyekPaymentController extends Controller
         $lines = [...$lines,
             $separator,
             'Nominal: '.$rupiah(ProyekPayment::toCents($payment->jumlah)),
-            'Potong kasbon: '.$rupiah(ProyekPayment::toCents($payment->potongan_kasbon ?? '0.00')),
             'Diterima: '.$rupiah($payment->cashAmountCents()),
         ];
 
@@ -169,6 +246,15 @@ class ProyekPaymentController extends Controller
 
     public function recap(Request $request, Proyek $proyek): Response
     {
+        return response($this->renderRecap($request, $proyek), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="rekap-pembayaran-proyek-'.$proyek->id.'.pdf"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    private function renderRecap(Request $request, Proyek $proyek): string
+    {
         $request->validate(['week' => ['nullable', 'date_format:Y-m-d']]);
         $proyek->load(['jenisPekerjaan', 'tukang', 'lokasi', 'kavling']);
         $transactions = $proyek->payments()->orderBy('tanggal')->orderBy('id')->get();
@@ -187,57 +273,7 @@ class ProyekPaymentController extends Controller
             'weekTotal' => $weekTotal,
         ])->render();
 
-        $pdf = $this->renderPaymentPdf($html);
-
-        return response($pdf, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="rekap-pembayaran-proyek-'.$proyek->id.'.pdf"',
-            'Cache-Control' => 'private, no-store',
-        ]);
-    }
-
-    private function renderPaymentPdf(string $html): string
-    {
-        $browser = (string) config('services.payment_pdf.chrome_path');
-        abort_unless(is_file($browser), 503, 'Chrome untuk membuat PDF belum tersedia di server.');
-
-        $directory = storage_path('app/private/payment-pdf/'.Str::uuid());
-        File::makeDirectory($directory, 0700, true);
-        $htmlPath = $directory.DIRECTORY_SEPARATOR.'recap.html';
-        $pdfPath = $directory.DIRECTORY_SEPARATOR.'recap.pdf';
-
-        try {
-            File::put($htmlPath, $html);
-            $uriPath = str_replace('\\', '/', $htmlPath);
-            $htmlUrl = 'file://'.(str_starts_with($uriPath, '/') ? '' : '/')
-                .str_replace(['%2F', '%3A'], ['/', ':'], rawurlencode($uriPath));
-            $process = Process::timeout(25)->path($directory)->run([
-                $browser,
-                '--headless',
-                '--no-first-run',
-                '--no-default-browser-check',
-                '--no-pdf-header-footer',
-                '--disable-gpu',
-                '--user-data-dir='.$directory.DIRECTORY_SEPARATOR.'profile',
-                '--print-to-pdf='.$pdfPath,
-                $htmlUrl,
-            ]);
-
-            if ($process->successful() && File::exists($pdfPath)) {
-                $pdf = File::get($pdfPath);
-                if (str_starts_with($pdf, '%PDF-')) {
-                    return $pdf;
-                }
-            }
-
-            Log::warning('Payment recap PDF could not be generated.', ['exit_code' => $process->exitCode(), 'error' => Str::limit(trim($process->errorOutput()), 1500)]);
-        } catch (RuntimeException $exception) {
-            Log::warning('Payment recap PDF process failed.', ['error' => Str::limit($exception->getMessage(), 1000)]);
-        } finally {
-            File::deleteDirectory($directory);
-        }
-
-        abort(503, 'PDF rekap pembayaran belum berhasil dibuat.');
+        return $this->htmlToPdf->render($html, [26, 35, 43, 43, 43], 'P');
     }
 
     private function paymentWeekEnd(Request $request): CarbonImmutable
@@ -280,7 +316,6 @@ class ProyekPaymentController extends Controller
                     'keterangan' => $submission->catatan,
                     'user_id' => $request->user()->id,
                 ]);
-                $project->recalculateKasbonDeductions();
                 $project->validatePaymentBalance();
                 $project->syncPaymentPercentage();
             }
@@ -340,7 +375,6 @@ class ProyekPaymentController extends Controller
             $attributes = $request->safe()->except(['bukti']);
             $this->validateRetentionRelease($project, $attributes['jenis']);
             $payment = $project->payments()->create($attributes + ['user_id' => $request->user()->id, 'bukti_path' => $proofPath]);
-            $project->recalculateKasbonDeductions();
             $project->validatePaymentBalance();
             $project->syncPaymentPercentage();
 
@@ -365,7 +399,6 @@ class ProyekPaymentController extends Controller
                 $attributes['bukti_path'] = $proofPath;
             }
             $record->update($attributes);
-            $project->recalculateKasbonDeductions();
             $project->validatePaymentBalance();
             $project->syncPaymentPercentage();
 
@@ -385,7 +418,6 @@ class ProyekPaymentController extends Controller
             $project = Proyek::whereKey($payment->proyek_id)->lockForUpdate()->firstOrFail();
             $record = $project->payments()->whereKey($payment->id)->firstOrFail();
             $record->delete();
-            $project->recalculateKasbonDeductions();
             $project->validatePaymentBalance();
             $project->syncPaymentPercentage();
 

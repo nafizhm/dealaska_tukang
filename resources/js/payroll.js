@@ -21,7 +21,6 @@ function attendanceCount(day) {
 export function initializePayroll() {
     const page = document.getElementById('tukang-payroll');
     const form = document.getElementById('payroll-form');
-    document.getElementById('payroll-print').addEventListener('click', () => window.print());
     if (!form) return;
 
     const status = document.getElementById('payroll-status');
@@ -30,12 +29,18 @@ export function initializePayroll() {
     const fillButtons = [...form.querySelectorAll('[data-payroll-fill]')];
     const workers = [...form.querySelectorAll('[data-payroll-worker]')].map(row => ({
         row,
-        days: [...row.querySelectorAll('.payroll-attendance')],
+        days: [...row.querySelectorAll('.payroll-attendance')].sort((first, second) => Number(first.dataset.day) - Number(second.dataset.day)),
         bonus: row.querySelector('[data-payroll-bonus]'),
         attendance: row.querySelector('[data-payroll-days]'),
         total: row.querySelector('[data-payroll-total]'),
     }));
     let dirty = false;
+
+    document.getElementById('payroll-print').addEventListener('click', event => {
+        if (!dirty) return;
+        event.preventDefault();
+        status.textContent = 'Simpan perubahan absensi sebelum membuka PDF rekap.';
+    });
 
     function updateTotals() {
         let total = 0;

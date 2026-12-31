@@ -15,6 +15,18 @@ class PropertyController extends Controller
         return view('properties.index', ['kind' => 'lokasi', 'title' => 'Lokasi', 'locations' => collect()]);
     }
 
+    public function updateLokasi(Request $request, Lokasi $lokasi): JsonResponse
+    {
+        $data = $request->validate([
+            'nama_kavling' => ['required', 'string', 'max:200'],
+            'nama_singkat' => ['required', 'string', 'max:15'],
+            'alamat' => ['required', 'string', 'max:10000'],
+        ]);
+        $lokasi->forceFill($data)->save();
+
+        return response()->json(['message' => 'Lokasi berhasil diperbarui.']);
+    }
+
     public function kavling(): View
     {
         return view('properties.index', ['kind' => 'kavling', 'title' => 'Kavling', 'locations' => Lokasi::orderBy('urutan')->get(['id', 'nama_kavling'])]);
@@ -48,7 +60,9 @@ class PropertyController extends Controller
         return response()->json(['draw' => $request->integer('draw'), 'recordsTotal' => $total, 'recordsFiltered' => $filtered, 'data' => $rows->map(function ($row, $index) use ($offset, $isLokasi): array {
             $data = $row->toArray();
             $data['number'] = $offset + $index + 1;
-            if (! $isLokasi) {
+            if ($isLokasi) {
+                $data['update_url'] = route('lokasi.update', $row);
+            } else {
                 $data['lokasi_nama'] = $row->lokasi?->nama_kavling ?? '-';
                 unset($data['lokasi']);
             }

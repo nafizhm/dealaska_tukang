@@ -17,6 +17,15 @@ class Proyek extends Model
     /** @use HasFactory<ProyekFactory> */
     use HasFactory;
 
+    protected static function booted(): void
+    {
+        static::created(function (Proyek $project): void {
+            $project->forceFill([
+                'kode_proyek' => 'PRJ-'.$project->tgl_mulai->format('Ymd').'-'.str_pad((string) $project->id, 5, '0', STR_PAD_LEFT),
+            ])->saveQuietly();
+        });
+    }
+
     protected function casts(): array
     {
         return ['tgl_mulai' => 'date:Y-m-d', 'nilai_proyek' => 'decimal:2', 'pembayaran_persen' => 'decimal:2', 'pengerjaan_persen' => 'decimal:2', 'retensi_persen' => 'decimal:2', 'retensi_nominal' => 'decimal:2'];
@@ -81,10 +90,8 @@ class Proyek extends Model
         $regular = 0;
         $kasbon = 0;
         $retentionPaid = 0;
-        $deducted = 0;
         foreach ($payments ?? $this->payments()->get(['jenis', 'jumlah', 'potongan_kasbon']) as $payment) {
             $amount = ProyekPayment::toCents($payment->jumlah);
-            $deducted += ProyekPayment::toCents($payment->potongan_kasbon);
             if ($payment->jenis === 'retensi') {
                 $retentionPaid += $amount;
             } elseif ($payment->jenis === 'kasbon') {
@@ -93,29 +100,22 @@ class Proyek extends Model
                 $regular += $amount;
             }
         }
-        $outstanding = $kasbon - $deducted;
+        $outstanding = $kasbon;
         $total = $regular + $retentionPaid + $outstanding;
-        $available = max(0, $value - $retention - $regular);
+        $available = max(0, $value - $retention - $regular - $kasbon);
 
-        return ['value' => $value, 'total' => $total, 'regular' => $regular, 'kasbon' => $kasbon, 'kasbon_deducted' => $deducted, 'kasbon_outstanding' => $outstanding, 'net_payments' => $regular + $retentionPaid - $deducted, 'retention' => $retention, 'retention_paid' => $retentionPaid, 'retention_remaining' => max(0, $retention - $retentionPaid), 'available' => $available, 'net_available' => max(0, $available - $outstanding), 'remaining' => max(0, $value - $total)];
+        return ['value' => $value, 'total' => $total, 'regular' => $regular, 'kasbon' => $kasbon, 'kasbon_deducted' => 0, 'kasbon_outstanding' => $outstanding, 'net_payments' => $regular + $retentionPaid, 'retention' => $retention, 'retention_paid' => $retentionPaid, 'retention_remaining' => max(0, $retention - $retentionPaid), 'available' => $available, 'net_available' => $available, 'remaining' => max(0, $value - $total)];
     }
 
-    public function recalculateKasbonDeductions(): void
+    public function progressProposalRupiah(string $percentage, ?int $paidCents = null): int
     {
-        $outstanding = 0;
-        foreach ($this->payments()->orderBy('tanggal')->orderBy('id')->get() as $payment) {
-            $amount = ProyekPayment::toCents($payment->jumlah);
-            $deduction = 0;
-            if ($payment->jenis === 'kasbon') {
-                $outstanding += $amount;
-            } else {
-                $deduction = min($outstanding, $amount);
-                $outstanding -= $deduction;
-            }
-            if (ProyekPayment::toCents($payment->potongan_kasbon) !== $deduction) {
-                $payment->update(['potongan_kasbon' => ProyekPayment::fromCents($deduction)]);
-            }
-        }
+        $projectValueCents = ProyekPayment::toCents($this->nilai_proyek);
+        $percentageBasisPoints = ProyekPayment::toCents($percentage);
+        $progressValueCents = intdiv($projectValueCents, 10000) * $percentageBasisPoints
+            + intdiv(($projectValueCents % 10000) * $percentageBasisPoints + 5000, 10000);
+        $proposalCents = max(0, $progressValueCents - ($paidCents ?? $this->paymentSummary()['total']));
+
+        return intdiv($proposalCents + 50, 100);
     }
 
     public function validatePaymentBalance(): void

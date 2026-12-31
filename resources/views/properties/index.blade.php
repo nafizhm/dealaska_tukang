@@ -17,4 +17,22 @@
 <div class="modal-heading"><h2 id="property-title">Detail {{ $title }}</h2><button type="button" class="icon-button" id="close-property" aria-label="Tutup detail"><x-icon name="x" /></button></div>
 <dl id="property-details"></dl>
 </dialog>
-@endsection
+@if ($kind === 'lokasi')
+<dialog class="user-modal" id="location-edit" aria-labelledby="location-edit-title">
+    <div class="modal-heading">
+        <h2 id="location-edit-title">Edit Lokasi</h2>
+        <form method="dialog"><button class="icon-button" aria-label="Tutup"><x-icon name="x" /></button></form>
+    </div>
+    <form id="location-form" method="post">
+        @csrf
+        @method('PUT')
+        <div class="field"><label for="location-name">Nama lokasi</label><input id="location-name" name="nama_kavling" required maxlength="200"></div>
+        <div class="field"><label for="location-short">Nama singkat</label><input id="location-short" name="nama_singkat" required maxlength="15"></div>
+        <div class="field"><label for="location-address">Alamat</label><textarea id="location-address" name="alamat" rows="3" required maxlength="10000"></textarea></div>
+        <p role="alert" class="field-error"></p>
+        <button type="submit" class="btn btn-primary">Simpan perubahan</button>
+    </form>
+</dialog>
+@endif
+@endsection
+

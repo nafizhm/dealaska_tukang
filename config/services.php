@@ -26,12 +26,6 @@ return [
         'port' => env('RECEIPT_PRINTER_PORT', 'COM5'),
     ],
 
-    'payment_pdf' => [
-        'chrome_path' => env('PAYMENT_PDF_CHROME_PATH', PHP_OS_FAMILY === 'Windows'
-            ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
-            : '/usr/bin/chromium'),
-    ],
-
     'ses' => [
         'key' => env('AWS_ACCESS_KEY_ID'),
         'secret' => env('AWS_SECRET_ACCESS_KEY'),

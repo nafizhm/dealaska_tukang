@@ -2,6 +2,8 @@
     $savedPhotos = $errors->has('photos') || $errors->has('photo_paths.*')
         ? []
         : array_slice(array_filter((array) old('photo_paths', []), 'is_string'), 0, 10);
+    $progressPercentage = old('pengerjaan_persen', (float) $project->pengerjaan_persen);
+    $paidCents = $paymentSummary['total'] ?? $summary['total'] ?? $project->paymentSummary()['total'];
 @endphp
 <form method="POST" action="{{ route('progress.store', $project) }}" enctype="multipart/form-data" data-loading-form id="progress-entry-form" data-photo-upload="{{ route('progress.photo-upload', $project) }}">
     @csrf
@@ -10,8 +12,9 @@
     @endif
     <div class="field">
         <label for="progress-percentage">Progres pengerjaan sekarang (%) <span class="required">*</span></label>
-        <input type="number" id="progress-percentage" name="pengerjaan_persen" min="{{ $project->pengerjaan_persen }}" max="100" step="0.01" value="{{ old('pengerjaan_persen', (float) $project->pengerjaan_persen) }}" required inputmode="decimal" aria-describedby="progress-minimum">
+        <input type="number" id="progress-percentage" name="pengerjaan_persen" min="{{ $project->pengerjaan_persen }}" max="100" step="0.01" value="{{ $progressPercentage }}" required inputmode="decimal" aria-describedby="progress-minimum progress-value">
         <p id="progress-minimum" class="field-hint">Progres terakhir {{ (float) $project->pengerjaan_persen }}%. Nilai baru tidak boleh lebih kecil.</p>
+        <p id="progress-value" class="field-hint" data-project-value="{{ $project->nilai_proyek }}" data-paid-cents="{{ $paidCents }}" aria-live="polite">Pengajuan setelah pembayaran: <strong>{{ $progressPercentage === null || $progressPercentage === '' ? '—' : 'Rp '.number_format($project->progressProposalRupiah((string) $progressPercentage, $paidCents), 0, ',', '.') }}</strong></p>
     </div>
     <div class="field">
         <label for="progress-photos">Foto progres</label>

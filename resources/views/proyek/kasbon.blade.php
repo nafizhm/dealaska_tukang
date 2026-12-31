@@ -54,11 +54,11 @@
                                             <a class="btn btn-secondary" href="{{ route('kasbon.proof', $transaction) }}" target="_blank" rel="noopener"><x-icon name="eye" /> Lihat bukti</a>
                                         @endif
                                         <a class="btn btn-secondary" href="{{ route('proyek.detail', $transaction->proyek_id) }}">Detail proyek</a>
-                                        <a class="btn btn-secondary" href="{{ route('kasbon.index', $kasbonFilters + ['edit' => $transaction->id]) }}" aria-haspopup="dialog">Edit</a>
+                                        <a class="btn btn-edit" href="{{ route('kasbon.index', $kasbonFilters + ['edit' => $transaction->id]) }}" aria-haspopup="dialog">Edit</a>
                                         <form method="POST" action="{{ route('payments.destroy', $transaction) }}" data-kasbon-delete>
                                             @csrf
                                             @method('DELETE')
-                                            <button class="btn btn-secondary" type="submit">Hapus</button>
+                                            <button class="btn btn-danger" type="submit">Hapus</button>
                                         </form>
                                     </div>
                                 </td>

@@ -6,14 +6,17 @@
 @endphp
 <div class="page-heading">
     <h1>Rincian proyek<span class="heading-dot">.</span></h1>
-    <a class="btn btn-secondary" href="{{ route('dashboard') }}">Kembali ke dashboard</a>
+    <div class="project-toolbar">
+        <a class="btn btn-print" href="{{ route('dashboard.projects.pdf', request()->only(['rencana', 'jenis_pekerjaan_id', 'tukang'])) }}" target="_blank" rel="noopener">Cetak PDF</a>
+        <a class="btn btn-secondary" href="{{ route('dashboard') }}">Kembali ke dashboard</a>
+    </div>
 </div>
 
 <section class="dashboard-section" id="dashboard-projects" aria-labelledby="dashboard-projects-title">
     <div class="dashboard-section-heading">
         <div>
             <h2 id="dashboard-projects-title">Rincian proyek</h2>
-            <p class="field-hint">Rencana gajian untuk pekan {{ $weekStart->locale('id')->translatedFormat('d M Y') }} – {{ $weekEnd->locale('id')->translatedFormat('d M Y') }}.</p>
+            <p class="field-hint">Pengajuan untuk pekan {{ $weekStart->locale('id')->translatedFormat('d M Y') }} – {{ $weekEnd->locale('id')->translatedFormat('d M Y') }}.</p>
         </div>
     </div>
     @if(session('status'))<div class="inline-alert success" role="status">{{ session('status') }}</div>@endif
@@ -28,7 +31,7 @@
     <div class="table-card dashboard-project-card">
         <div class="table-card-heading"><h3>{{ number_format($projectRows->count(), 0, ',', '.') }} proyek ditampilkan</h3></div>
         <div class="dashboard-project-scroll"><table class="dashboard-project-table" aria-label="Rincian proyek">
-            <thead><tr><th>Nama tukang</th><th>Lokasi unit</th><th class="dashboard-money">Nilai proyek</th><th class="dashboard-money">Sudah dibayar</th><th class="dashboard-money">Sisa</th><th class="dashboard-money">Gajian pekan ini</th><th class="dashboard-money">Disetujui</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>Nama tukang</th><th>Lokasi unit</th><th class="dashboard-money">Nilai proyek</th><th class="dashboard-money">Sudah dibayar</th><th class="dashboard-money">Sisa</th><th class="dashboard-money">Pengajuan pekan ini</th><th class="dashboard-money">Disetujui</th><th>Aksi</th></tr></thead>
             <tbody>
             @forelse($projectRows as $row)
                 @php
@@ -40,15 +43,15 @@
                     <td data-label="Nilai proyek" class="dashboard-money">{{ $rupiah($row['summary']['value']) }}</td>
                     <td data-label="Sudah dibayar" class="dashboard-money">{{ $rupiah($row['summary']['total']) }}</td>
                     <td data-label="Sisa" class="dashboard-money">{{ $rupiah($row['summary']['remaining']) }}</td>
-                    <td data-label="Gajian pekan ini">
+                    <td data-label="Pengajuan pekan ini">
                         <form method="POST" action="{{ route('dashboard.project-plan.store', $project) }}" class="dashboard-plan-form">
                             @csrf
                             <input type="hidden" name="mulai" value="{{ $weekStart->toDateString() }}">
                             <input type="hidden" name="filter_jenis_pekerjaan_id" value="{{ request('jenis_pekerjaan_id') }}">
                             <input type="hidden" name="filter_tukang" value="{{ $name }}">
                             <input type="hidden" name="filter_rencana" value="{{ $showProposalsOnly ? 1 : 0 }}">
-                            <input type="number" name="jumlah" value="{{ $row['plan'] }}" min="0" max="9999999999999" step="1" required aria-label="Rencana gajian {{ $project->displayTukangName() }} dalam rupiah">
-                            <button class="btn btn-secondary" type="submit">Simpan</button>
+                            <input type="number" name="jumlah" value="{{ $row['plan'] }}" min="0" max="9999999999999" step="1" required aria-label="Pengajuan pekan ini {{ $project->displayTukangName() }} dalam rupiah">
+                            <button class="btn btn-primary" type="submit">Simpan</button>
                         </form>
                     </td>
                     <td data-label="Disetujui">
@@ -59,7 +62,7 @@
                             <input type="hidden" name="filter_tukang" value="{{ $name }}">
                             <input type="hidden" name="filter_rencana" value="{{ $showProposalsOnly ? 1 : 0 }}">
                             <input type="number" name="jumlah_disetujui" value="{{ $row['approved'] }}" min="0" max="9999999999999" step="1" required aria-label="Gajian disetujui {{ $project->displayTukangName() }} dalam rupiah" @disabled(! $row['has_plan'])>
-                            <button class="btn btn-secondary" type="submit" @disabled(! $row['has_plan'])>Simpan</button>
+                            <button class="btn btn-primary" type="submit" @disabled(! $row['has_plan'])>Simpan</button>
                         </form>
                     </td>
                     <td data-label="Aksi"><button type="button" class="btn btn-secondary" data-dashboard-detail="{{ $project->id }}">Detail</button></td>
@@ -94,8 +97,8 @@
             </tbody>
         </table></div>
         <div class="dashboard-dialog-totals"><span>Sudah dibayar: <strong>{{ $rupiah($row['summary']['total']) }}</strong></span><span>Sisa: <strong>{{ $rupiah($row['summary']['remaining']) }}</strong></span><span>Retensi: <strong>{{ $rupiah($row['summary']['retention_remaining']) }}</strong></span></div>
-        <p class="field-hint">Rencana gajian pekan ini belum termasuk pembayaran.</p>
-        <a class="btn btn-primary" href="{{ route('proyek.detail', $project) }}">Buka halaman proyek</a>
+        <p class="field-hint">Pengajuan pekan ini belum termasuk pembayaran baru.</p>
+        <a class="btn btn-secondary" href="{{ route('proyek.detail', $project) }}">Buka halaman proyek</a>
     </dialog>
 @endforeach
 

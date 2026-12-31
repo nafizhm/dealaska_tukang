@@ -6,6 +6,8 @@ use App\Http\Requests\StoreProyekProgressRequest;
 use App\Models\Proyek;
 use App\Models\ProyekDisbursementRequest;
 use App\Models\ProyekProgress;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -133,6 +135,15 @@ class ProyekProgressController extends Controller
                     'photos' => [...$uploadedPaths, ...$paths],
                 ]);
                 $project->update(['pengerjaan_persen' => $percentage]);
+                $weekStart = CarbonImmutable::today()->startOfWeek(CarbonInterface::MONDAY)->toDateString();
+                $proposalAmount = $project->progressProposalRupiah((string) $request->validated('pengerjaan_persen'));
+                DB::table('proyek_weekly_pay_plans')->upsert([[
+                    'proyek_id' => $project->id,
+                    'mulai' => $weekStart,
+                    'jumlah' => $proposalAmount,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]], ['proyek_id', 'mulai'], ['jumlah', 'updated_at']);
 
                 return $update;
             });

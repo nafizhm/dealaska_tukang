@@ -31,9 +31,12 @@ class ProyekTest extends TestCase
 
         $projects = Proyek::orderBy('id')->get();
         $this->assertCount(2, $projects);
+        $this->assertSame('PRJ-20261219-'.str_pad((string) $projects[0]->id, 5, '0', STR_PAD_LEFT), $projects[0]->kode_proyek);
+        $this->assertSame('PRJ-20261219-'.str_pad((string) $projects[1]->id, 5, '0', STR_PAD_LEFT), $projects[1]->kode_proyek);
         $this->assertSame($worker->id, $projects[0]->tukang_id);
         $this->assertSame($worker->id, $projects[1]->tukang_id);
         $this->get('/proyek')->assertOk()->assertSee('SUPRI/ANDY')->assertSee('SUPRI/BANI/ANDY');
+        $this->get('/proyek?search='.$projects[0]->kode_proyek)->assertOk()->assertSee($projects[0]->kode_proyek);
         $this->get('/proyek/'.$projects[0]->id.'/detail')->assertOk()->assertSee('SUPRI/ANDY');
         $this->getJson('/proyek/'.$projects[1]->id)->assertOk()->assertJsonPath('tukang_lain', 'BANI/ANDY');
         $this->get('/progres?search=BANI')->assertRedirect('/proyek?search=BANI');
@@ -44,6 +47,7 @@ class ProyekTest extends TestCase
         $this->assertEquals(0, Proyek::arsip()->count());
         $projects[1]->update(['pembayaran_persen' => 100]);
         $this->getJson('/proyek/arsip/data?search[value]=BANI')->assertOk()->assertJsonPath('recordsFiltered', 1)->assertJsonPath('data.0.tukang', 'SUPRI/BANI/ANDY');
+        $this->getJson('/proyek/arsip/data?search[value]='.$projects[1]->kode_proyek)->assertOk()->assertJsonPath('recordsFiltered', 1)->assertJsonPath('data.0.kode_proyek', $projects[1]->kode_proyek);
     }
 
     public function test_guests_cannot_access_projects(): void
@@ -61,12 +65,15 @@ class ProyekTest extends TestCase
         $payload = ['tgl_mulai' => '2026-12-23', 'jenis_pekerjaan_id' => $job->id, 'tukang_id' => $worker->id, 'nilai_proyek' => '250000.25'];
         $this->postJson('/proyek', $payload + ['pembayaran_persen' => 100])->assertCreated();
         $project = Proyek::firstOrFail();
+        $projectCode = 'PRJ-20261223-'.str_pad((string) $project->id, 5, '0', STR_PAD_LEFT);
+        $this->assertSame($projectCode, $project->kode_proyek);
         $this->assertEquals(0, $project->pembayaran_persen);
         $this->getJson('/proyek/'.$project->id)->assertOk()->assertJsonPath('nilai_proyek', '250000.25')->assertJsonPath('tgl_mulai', '2026-12-23');
         $this->get('/proyek')->assertOk()->assertSee($worker->name)->assertDontSee('id="project-archive"', false);
         $this->deleteJson('/tukang/'.$worker->id)->assertUnprocessable();
         $this->deleteJson('/jenis-pekerjaan/'.$job->id)->assertUnprocessable();
-        $this->putJson('/proyek/'.$project->id, array_replace($payload, ['nilai_proyek' => 300000]))->assertOk();
+        $this->putJson('/proyek/'.$project->id, array_replace($payload, ['tgl_mulai' => '2026-12-24', 'nilai_proyek' => 300000]))->assertOk();
+        $this->assertSame($projectCode, $project->fresh()->kode_proyek);
         $this->putJson('/proyek/'.$project->id, array_replace($payload, ['pengerjaan_persen' => 100]))->assertUnprocessable()->assertJsonValidationErrors('pengerjaan_persen');
         $this->putJson('/proyek/'.$project->id, array_replace($payload, ['pengerjaan_persen' => null]))->assertOk();
         $this->assertEquals(0, $project->fresh()->pengerjaan_persen);
